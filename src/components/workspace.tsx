@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { ArrowDownToLine, Check, ChevronRight, CircleHelp, Code2, FileCode2, FolderOpen, GitBranch, LayoutGrid, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal, Table2, Upload, X } from "lucide-react";
 import { Diagram, motionDuration, type DiagramInstance } from "./diagram";
+import { DetailsCard } from "./details-card";
 import { Explorer } from "./explorer";
 import { SettingsDialog } from "./settings-dialog";
 import { layoutSchema } from "@/lib/layout";
@@ -109,8 +110,7 @@ export function Workspace() {
   }, [document, ready]);
 
   const inspect = useCallback((tableId: string, fieldName?: string) => {
-    setSelectedTable(tableId); setSelectedField(fieldName ?? null); setSelectedRelation(null); setShowExplorer(true);
-    if (window.innerWidth <= 700) setMobileExplorer(true);
+    setSelectedTable(tableId); setSelectedField(fieldName ?? null); setSelectedRelation(null);
   }, []);
   const navigate = useCallback((tableId: string) => {
     const node = diagram.current?.getNode(tableId);
@@ -120,7 +120,7 @@ export function Workspace() {
     void diagram.current?.setCenter(node.position.x + TABLE_WIDTH / 2, node.position.y + height / 2, { zoom: latestDocument.current.settings.jumpZoom / 100, duration: motionDuration() });
     setStatus(`Centered ${node.data.table.name} at ${latestDocument.current.settings.jumpZoom}% zoom.`);
   }, []);
-  const selectRelation = useCallback((id: string) => { setSelectedRelation(id); setSelectedTable(null); setSelectedField(null); setShowExplorer(true); }, []);
+  const selectRelation = useCallback((id: string) => { setSelectedRelation(id); setSelectedTable(null); setSelectedField(null); }, []);
   const clearSelection = useCallback(() => { setSelectedTable(null); setSelectedField(null); setSelectedRelation(null); }, []);
   const changePositions = useCallback((positions: Positions) => setDocument((current) => ({ ...current, positions })), []);
   const changeSettings = useCallback((settings: ViewerSettings) => setDocument((current) => ({ ...current, settings })), []);
@@ -173,7 +173,8 @@ export function Workspace() {
               <ReactFlowProvider><Diagram schema={schema} positions={document.positions} settings={document.settings} selectedTable={selectedTable} selectedRelation={selectedRelation} onPositionsChange={changePositions} onInspect={inspect} onRelationSelect={selectRelation} onNavigate={navigate} onInit={initializeDiagram} onClearSelection={clearSelection} onSettingsChange={changeSettings} /></ReactFlowProvider>
               {busy && <div className="canvas-loading"><LoaderCircle size={19} className="spin" />{ready ? "Reading your DBML…" : "Opening your workspace…"}</div>}
               <div className="canvas-caption"><span className="canvas-caption-mark"><GitBranch size={13} /></span><span>ROOM TO EXPLORE</span></div>
-              <div className="canvas-legend"><span><KeyRoundIcon /> Primary key</span><span><span className="legend-required">*</span> Required</span></div>
+              {!selectedTable && !selectedRelation && <div className="canvas-legend"><span><KeyRoundIcon /> Primary key</span><span><span className="legend-required">*</span> Required</span></div>}
+              <DetailsCard schema={schema} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onNavigate={navigate} onInspect={inspect} onClear={clearSelection} />
             </div>
           </div>
           <div className="diagram-bottom"><span><span className="status-dot" />{dirty ? "Diagram shows last applied DBML" : "All connections in view"}</span><span className="interaction-hint">Drag canvas to pan<span>·</span>Scroll to zoom<span>·</span>Hover a link to follow it</span></div>
