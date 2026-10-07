@@ -106,6 +106,15 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
   const strokeColor = active ? "#24745d" : data.relation.color ?? "#92a99f";
   const useCrowsFoot = data.relationshipNotation !== "numeric";
 
+  // Dynamically position table buttons based on their actual physical positions on the canvas
+  const sourceIsLeft = sourceX <= targetX;
+  const leftTable = sourceIsLeft
+    ? { id: props.source, name: data.sourceName }
+    : { id: props.target, name: data.targetName };
+  const rightTable = sourceIsLeft
+    ? { id: props.target, name: data.targetName }
+    : { id: props.source, name: data.sourceName };
+
   return <>
     <g
       style={{ cursor: "pointer" }}
@@ -128,9 +137,9 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
     </g>
     <EdgeToolbar edgeId={id} x={anchor?.x ?? (selfLink ? loopX : centerX)} y={anchor?.y ?? centerY} isVisible={visible}>
       <div className="edge-navigation nodrag nopan" onMouseEnter={enter} onMouseLeave={leave} onFocus={enter} onBlur={leave} aria-label="Jump along relationship">
-        <button title={`Jump to ${data.sourceName} (${data.jumpZoom}% zoom)`} aria-label={`Jump to ${data.sourceName} at ${data.jumpZoom}% zoom`} onClick={(event) => { event.stopPropagation(); data.onNavigate(props.source); }}><Play size={12} className="play-back" fill="currentColor" aria-hidden="true" /><span>{data.sourceName}</span></button>
+        <button title={`Jump to ${leftTable.name} (${data.jumpZoom}% zoom)`} aria-label={`Jump to ${leftTable.name} at ${data.jumpZoom}% zoom`} onClick={(event) => { event.stopPropagation(); data.onNavigate(leftTable.id); }}><Play size={12} className="play-back" fill="currentColor" aria-hidden="true" /><span>{leftTable.name}</span></button>
         <span className="edge-navigation-divider" />
-        <button title={`Jump to ${data.targetName} (${data.jumpZoom}% zoom)`} aria-label={`Jump to ${data.targetName} at ${data.jumpZoom}% zoom`} onClick={(event) => { event.stopPropagation(); data.onNavigate(props.target); }}><span>{data.targetName}</span><Play size={12} fill="currentColor" aria-hidden="true" /></button>
+        <button title={`Jump to ${rightTable.name} (${data.jumpZoom}% zoom)`} aria-label={`Jump to ${rightTable.name} at ${data.jumpZoom}% zoom`} onClick={(event) => { event.stopPropagation(); data.onNavigate(rightTable.id); }}><span>{rightTable.name}</span><Play size={12} fill="currentColor" aria-hidden="true" /></button>
         {data.onJumpZoomChange && (
           <>
             <span className="edge-navigation-divider" />
