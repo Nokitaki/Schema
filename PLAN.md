@@ -10,7 +10,7 @@ The goal of this application is to provide a fluid, developer-grade diagram visu
 
 ### The 6 Core MVP Functionalities
 1. **Tables**: Draggable table cards featuring schema names, table identifiers, field lists, data types, primary keys, nullability, unique flags, and handle ports.
-2. **Links (Relationships)**: Interactive connections between referenced fields, smooth-step bezier routing, dynamic side selection, self-referential loop support, and endpoint cardinality labels (`1`, `*`, `>`).
+2. **Links (Relationships & Crow's Foot Symbols)**: Interactive connections between referenced fields, smooth-step bezier routing, dynamic side selection, self-referential loop support, and authentic **Crow's Foot ERD symbols** (One to One, One and Only One / Mandatory `||`, Zero or One / Optional `O|`, One or More / Mandatory `>|`, Zero or Many / Optional `>O`, Many `>`), with toggleable classic numeric mode (`1`, `*`) in Settings.
 3. **Table Notes**: In-card note previews (collapsible via settings) and full note rendering within the schema explorer inspector.
 4. **Field Notes**: Field-level documentation indicators (`MessageSquareText`), tooltip previews, and deep-dive inspection with metadata.
 5. **Table Color Header**: Support for DBML `[headercolor: #hex]`, with automated WCAG luminance contrast calculation for readable text (`#142320` or `#ffffff`).

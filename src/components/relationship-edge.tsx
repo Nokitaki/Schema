@@ -3,18 +3,85 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { BaseEdge, EdgeToolbar, getSmoothStepPath, useReactFlow, useViewport, type Edge, type EdgeProps } from "@xyflow/react";
 import { Play } from "lucide-react";
-import type { SchemaRelation } from "@/lib/schema";
+import type { CardinalityType, RelationshipNotation, SchemaRelation } from "@/lib/schema";
+import { cardinalityLabel } from "@/lib/schema";
 
 export type RelationshipData = {
   relation: SchemaRelation;
   sourceName: string;
   targetName: string;
+  sourceCardinalityType: CardinalityType;
+  targetCardinalityType: CardinalityType;
+  relationshipNotation?: RelationshipNotation;
   visibilityZoom: number;
   jumpZoom: number;
   onNavigate: (tableId: string) => void;
   onJumpZoomChange?: (zoom: number) => void;
 };
 export type RelationshipFlowEdge = Edge<RelationshipData, "relationship">;
+
+export function CrowsFootMarker({
+  x,
+  y,
+  position,
+  type,
+  color,
+  strokeWidth = 1.8,
+}: {
+  x: number;
+  y: number;
+  position: "left" | "right" | "top" | "bottom";
+  type: CardinalityType;
+  color: string;
+  strokeWidth?: number;
+}) {
+  const dx = position === "right" ? 1 : -1;
+  const label = cardinalityLabel(type);
+
+  return (
+    <g
+      className="crowsfoot-marker"
+      pointerEvents="none"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-label={label}
+    >
+      <title>{label}</title>
+      {type === "one-mandatory" && (
+        <>
+          <line x1={x + 6 * dx} y1={y - 7} x2={x + 6 * dx} y2={y + 7} />
+          <line x1={x + 12 * dx} y1={y - 7} x2={x + 12 * dx} y2={y + 7} />
+        </>
+      )}
+      {type === "one-optional" && (
+        <>
+          <line x1={x + 6 * dx} y1={y - 7} x2={x + 6 * dx} y2={y + 7} />
+          <circle cx={x + 15 * dx} cy={y} r={4.5} fill="#ffffff" />
+        </>
+      )}
+      {type === "many-mandatory" && (
+        <>
+          <path d={`M ${x} ${y - 7} L ${x + 12 * dx} ${y} L ${x} ${y + 7}`} fill="none" />
+          <line x1={x + 16 * dx} y1={y - 7} x2={x + 16 * dx} y2={y + 7} />
+        </>
+      )}
+      {type === "many-optional" && (
+        <>
+          <path d={`M ${x} ${y - 7} L ${x + 12 * dx} ${y} L ${x} ${y + 7}`} fill="none" />
+          <circle cx={x + 18 * dx} cy={y} r={4.5} fill="#ffffff" />
+        </>
+      )}
+      {type === "many" && (
+        <path d={`M ${x} ${y - 7} L ${x + 12 * dx} ${y} L ${x} ${y + 7}`} fill="none" />
+      )}
+      {type === "one" && (
+        <line x1={x + 8 * dx} y1={y - 7} x2={x + 8 * dx} y2={y + 7} />
+      )}
+    </g>
+  );
+}
 
 export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<RelationshipFlowEdge>) {
   const { id, data, sourceX, sourceY, targetX, targetY, selected } = props;
@@ -36,6 +103,8 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
   const leave = () => { leaveTimer.current = setTimeout(() => setHovered(false), 200); };
   const visible = (hovered || selected) && zoom * 100 + 0.5 >= data.visibilityZoom;
   const active = hovered || selected;
+  const strokeColor = active ? "#24745d" : data.relation.color ?? "#92a99f";
+  const useCrowsFoot = data.relationshipNotation !== "numeric";
 
   return <>
     <g
@@ -44,9 +113,18 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
       onMouseMove={(event) => { setAnchor(screenToFlowPosition({ x: event.clientX, y: event.clientY })); enter(); }}
       onMouseLeave={leave}
     >
-      <BaseEdge id={id} path={path} interactionWidth={28} style={{ stroke: active ? "#24745d" : data.relation.color ?? "#92a99f", strokeWidth: active ? 2.6 : 1.5 }} />
-      <text className="edge-cardinality" x={sourceX + (props.sourcePosition === "right" ? 14 : -14)} y={sourceY - 8} textAnchor="middle">{data.relation.source.cardinality}</text>
-      <text className="edge-cardinality" x={targetX + (props.targetPosition === "right" ? 14 : -14)} y={targetY - 8} textAnchor="middle">{data.relation.target.cardinality}</text>
+      <BaseEdge id={id} path={path} interactionWidth={28} style={{ stroke: strokeColor, strokeWidth: active ? 2.6 : 1.5 }} />
+      {useCrowsFoot ? (
+        <>
+          <CrowsFootMarker x={sourceX} y={sourceY} position={props.sourcePosition} type={data.sourceCardinalityType} color={strokeColor} strokeWidth={active ? 2.4 : 1.8} />
+          <CrowsFootMarker x={targetX} y={targetY} position={props.targetPosition} type={data.targetCardinalityType} color={strokeColor} strokeWidth={active ? 2.4 : 1.8} />
+        </>
+      ) : (
+        <>
+          <text className="edge-cardinality" x={sourceX + (props.sourcePosition === "right" ? 14 : -14)} y={sourceY - 8} textAnchor="middle">{data.relation.source.cardinality}</text>
+          <text className="edge-cardinality" x={targetX + (props.targetPosition === "right" ? 14 : -14)} y={targetY - 8} textAnchor="middle">{data.relation.target.cardinality}</text>
+        </>
+      )}
     </g>
     <EdgeToolbar edgeId={id} x={anchor?.x ?? (selfLink ? loopX : centerX)} y={anchor?.y ?? centerY} isVisible={visible}>
       <div className="edge-navigation nodrag nopan" onMouseEnter={enter} onMouseLeave={leave} onFocus={enter} onBlur={leave} aria-label="Jump along relationship">

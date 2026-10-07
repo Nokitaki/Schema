@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, ConnectionMode, MiniMap, ReactFlow, useReactFlow, useViewport, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
 import { Focus, Minus, Plus, Scan, Table2 } from "lucide-react";
-import { handleId, TABLE_WIDTH, displayTableName, type DiagramSchema, type Positions, type ViewerSettings } from "@/lib/schema";
+import { handleId, TABLE_WIDTH, displayTableName, resolveCardinalityType, type DiagramSchema, type Positions, type ViewerSettings } from "@/lib/schema";
 import { TableNode, type TableFlowNode } from "./table-node";
 import { RelationshipEdge, type RelationshipFlowEdge } from "./relationship-edge";
 
@@ -80,25 +80,36 @@ export function Diagram(props: DiagramProps) {
     const self = sourceTable.id === targetTable.id;
     const sourceOnLeft = (positions[sourceTable.id]?.x ?? 0) < (positions[targetTable.id]?.x ?? 0);
     // A composite reference keeps one path per field pair, with a shared relationship inspector.
-    return relation.source.fieldNames.map((fieldName, index) => ({
-      id: `${relation.id}-${index}`,
-      type: "relationship" as const,
-      source: sourceTable.id,
-      target: targetTable.id,
-      sourceHandle: handleId(fieldName, self || sourceOnLeft ? "right" : "left"),
-      targetHandle: handleId(relation.target.fieldNames[index], self || !sourceOnLeft ? "right" : "left"),
-      selected: props.selectedRelation === relation.id,
-      ariaLabel: `Relationship ${displayTableName(sourceTable)}.${fieldName} to ${displayTableName(targetTable)}.${relation.target.fieldNames[index]}`,
-      data: {
-        relation,
-        sourceName: displayTableName(sourceTable),
-        targetName: displayTableName(targetTable),
-        visibilityZoom: settings.visibilityZoom,
-        jumpZoom: settings.jumpZoom,
-        onNavigate,
-        onJumpZoomChange: onSettingsChange ? (jumpZoom: number) => onSettingsChange({ ...settings, jumpZoom }) : undefined,
-      },
-    }));
+    return relation.source.fieldNames.map((fieldName, index) => {
+      const sourceField = sourceTable.fields.find((f) => f.name === fieldName);
+      const targetFieldName = relation.target.fieldNames[index];
+      const targetField = targetTable.fields.find((f) => f.name === targetFieldName);
+      const sourceCardinalityType = resolveCardinalityType(relation.source.cardinality, sourceField?.notNull);
+      const targetCardinalityType = resolveCardinalityType(relation.target.cardinality, targetField?.notNull);
+
+      return {
+        id: `${relation.id}-${index}`,
+        type: "relationship" as const,
+        source: sourceTable.id,
+        target: targetTable.id,
+        sourceHandle: handleId(fieldName, self || sourceOnLeft ? "right" : "left"),
+        targetHandle: handleId(targetFieldName, self || !sourceOnLeft ? "right" : "left"),
+        selected: props.selectedRelation === relation.id,
+        ariaLabel: `Relationship ${displayTableName(sourceTable)}.${fieldName} to ${displayTableName(targetTable)}.${targetFieldName}`,
+        data: {
+          relation,
+          sourceName: displayTableName(sourceTable),
+          targetName: displayTableName(targetTable),
+          sourceCardinalityType,
+          targetCardinalityType,
+          relationshipNotation: settings.relationshipNotation,
+          visibilityZoom: settings.visibilityZoom,
+          jumpZoom: settings.jumpZoom,
+          onNavigate,
+          onJumpZoomChange: onSettingsChange ? (jumpZoom: number) => onSettingsChange({ ...settings, jumpZoom }) : undefined,
+        },
+      };
+    });
   }), [schema, positions, props.selectedRelation, settings, onNavigate, onSettingsChange]);
 
   const onNodesChange = useCallback((changes: NodeChange<TableFlowNode>[]) => {

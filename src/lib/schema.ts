@@ -46,11 +46,45 @@ export interface ParseError {
 export type ParseResult = { schema: DiagramSchema } | { error: ParseError };
 export type Positions = Record<string, { x: number; y: number }>;
 
+export type RelationshipNotation = "crowsfoot" | "numeric";
+
+export type CardinalityType =
+  | "one-mandatory"   // || (One and Only One)
+  | "one-optional"    // O| (Zero or One)
+  | "many-mandatory"  // >| (One or More)
+  | "many-optional"   // >O (Zero or Many)
+  | "many"            // > (Many)
+  | "one";            // | (One)
+
+export function resolveCardinalityType(cardinality: string, notNull?: boolean): CardinalityType {
+  const isMany = cardinality === "*" || cardinality.toLowerCase() === "many" || cardinality === ">";
+  if (isMany) {
+    if (notNull === true) return "many-mandatory";
+    if (notNull === false) return "many-optional";
+    return "many";
+  }
+  if (notNull === true) return "one-mandatory";
+  if (notNull === false) return "one-optional";
+  return "one";
+}
+
+export function cardinalityLabel(type: CardinalityType): string {
+  switch (type) {
+    case "one-mandatory": return "One and Only One (Mandatory)";
+    case "one-optional": return "Zero or One (Optional)";
+    case "many-mandatory": return "One or More (Mandatory)";
+    case "many-optional": return "Zero or Many (Optional)";
+    case "many": return "Many";
+    case "one": return "One";
+  }
+}
+
 export interface ViewerSettings {
   visibilityZoom: number;
   jumpZoom: number;
   showNotes: boolean;
   showMinimap: boolean;
+  relationshipNotation?: RelationshipNotation;
 }
 
 export const DEFAULT_SETTINGS: ViewerSettings = {
@@ -58,6 +92,7 @@ export const DEFAULT_SETTINGS: ViewerSettings = {
   jumpZoom: 100,
   showNotes: true,
   showMinimap: true,
+  relationshipNotation: "crowsfoot",
 };
 
 export const MAX_SOURCE_BYTES = 2 * 1024 * 1024;

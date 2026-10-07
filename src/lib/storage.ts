@@ -38,6 +38,7 @@ export function decodeWorkspace(raw: string | null): SavedWorkspace {
       jumpZoom: percentage(settings?.jumpZoom, DEFAULT_SETTINGS.jumpZoom),
       showNotes: typeof settings?.showNotes === "boolean" ? settings.showNotes : true,
       showMinimap: typeof settings?.showMinimap === "boolean" ? settings.showMinimap : true,
+      relationshipNotation: settings?.relationshipNotation === "numeric" ? "numeric" : "crowsfoot",
     },
   };
 }

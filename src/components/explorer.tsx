@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, GitBranch, KeyRound, MessageSquareText, Search, Table2, X } from "lucide-react";
-import { displayTableName, type DiagramSchema, type SchemaRelation } from "@/lib/schema";
+import { displayTableName, cardinalityLabel, resolveCardinalityType, type DiagramSchema, type SchemaRelation } from "@/lib/schema";
 
 interface ExplorerProps {
   schema: DiagramSchema;
@@ -62,7 +62,23 @@ export function Explorer(props: ExplorerProps) {
         {field ? <button className="text-button" onClick={() => props.onInspect(table.id)}>View table details <ArrowUpRight size={13} /></button> : <div className="inspector-fields">{table.fields.filter((field) => field.note).map((field) => <button key={field.name} onClick={() => props.onInspect(table.id, field.name)}><MessageSquareText size={12} /><code>{field.name}</code><ChevronRight size={12} /></button>)}</div>}
         {props.schema.relations.filter((item) => [item.source, item.target].some((endpoint) => endpoint.tableId === table.id && (!field || endpoint.fieldNames.includes(field.name)))).map((item) => <RelationDestinations key={item.id} relation={item} {...props} />)}
       </>}
-      {relation && <><h2>{relation.name}</h2><p className="detail-meta">{relation.source.cardinality} : {relation.target.cardinality} relationship</p><RelationDestinations relation={relation} {...props} /></>}
+      {relation && (() => {
+        const sourceTable = props.schema.tables.find((t) => t.id === relation.source.tableId);
+        const targetTable = props.schema.tables.find((t) => t.id === relation.target.tableId);
+        const sourceField = sourceTable?.fields.find((f) => f.name === relation.source.fieldNames[0]);
+        const targetField = targetTable?.fields.find((f) => f.name === relation.target.fieldNames[0]);
+        const sourceCard = resolveCardinalityType(relation.source.cardinality, sourceField?.notNull);
+        const targetCard = resolveCardinalityType(relation.target.cardinality, targetField?.notNull);
+        return <>
+          <h2>{relation.name}</h2>
+          <div className="detail-meta">
+            <span>{cardinalityLabel(sourceCard)}</span>
+            <span>→</span>
+            <span>{cardinalityLabel(targetCard)}</span>
+          </div>
+          <RelationDestinations relation={relation} {...props} />
+        </>;
+      })()}
     </section> : <div className="explorer-tip"><span className="tip-icon"><MessageSquareText size={17} /></span><strong>There’s a story in your schema.</strong><p>Select a table or field to read its notes and explore its connections.</p></div>}
     <div className="explorer-bottom"><span className="status-dot" />Your workspace. Your browser.</div>
   </aside>;

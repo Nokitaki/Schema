@@ -231,6 +231,11 @@ h1 { font-size: 26px; font-weight: 550; line-height: 1.2; letter-spacing: -.9px;
 .setting-block label strong { font-family: var(--font-mono); font-size: 11px; font-weight: 500; color: var(--accent); }
 .setting-block input { width: 100%; accent-color: var(--accent); height: 20px; margin: 12px 0 5px; }
 .setting-block p { font-size: 11px; color: var(--muted); line-height: 1.7; }
+.notation-toggle-group { display: flex; gap: 8px; margin: 10px 0 6px; }
+.notation-toggle-btn { flex: 1; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); font-size: 11px; font-weight: 500; color: var(--muted); text-align: center; }
+.notation-toggle-btn:hover { background: var(--surface-subtle); color: var(--text); }
+.notation-toggle-btn.active { background: var(--accent-subtle); color: var(--accent); border-color: #b9d3c5; font-weight: 600; }
+.crowsfoot-marker { transition: stroke 140ms ease; }
 .toggle-setting { display: flex; justify-content: space-between; align-items: center; padding: 15px 0; border-top: 1px solid var(--border); cursor: pointer; }
 .toggle-setting strong { font-size: 12px; font-weight: 500; }
 .toggle-setting small { display: block; font-size: 10px; color: var(--muted); margin-top: 5px; }
