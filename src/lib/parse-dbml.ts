@@ -79,3 +79,32 @@ export function parseError(error: unknown): ParseError {
     column: start?.column,
   };
 }
+
+export function updateTableHeaderColor(source: string, tableName: string, newColor: string): string {
+  const normalizedColor = safeColor(newColor, "#c5d8d1");
+  const escapedName = tableName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Matches "Table <name>" or "Table <schema>.<name>" or "Table "<name>"" with optional alias and settings
+  const regex = new RegExp(
+    `(^|\\n)([\\t ]*Table\\s+(?:[A-Za-z0-9_."]+\\.)?(?:${escapedName}|"${escapedName}")(?:\\s+as\\s+[A-Za-z0-9_"]+)?\\s*)(?:\\[([^\\]]*)\\])?([\\t ]*\\{)`,
+    "i"
+  );
+
+  return source.replace(regex, (match, leadingNewline, tablePrefix, existingSettings, braceSuffix) => {
+    if (existingSettings !== undefined) {
+      if (/headercolor\s*:\s*#[0-9a-fA-F]{3,6}/i.test(existingSettings)) {
+        const updated = existingSettings.replace(
+          /headercolor\s*:\s*#[0-9a-fA-F]{3,6}/i,
+          `headercolor: ${normalizedColor}`
+        );
+        return `${leadingNewline}${tablePrefix}[${updated}]${braceSuffix}`;
+      } else {
+        const trimmed = existingSettings.trim();
+        const updated = trimmed ? `${trimmed}, headercolor: ${normalizedColor}` : `headercolor: ${normalizedColor}`;
+        return `${leadingNewline}${tablePrefix}[${updated}]${braceSuffix}`;
+      }
+    } else {
+      const formattedSuffix = braceSuffix.startsWith(" ") ? braceSuffix : ` ${braceSuffix.trimStart()}`;
+      return `${leadingNewline}${tablePrefix.trimEnd()} [headercolor: ${normalizedColor}]${formattedSuffix}`;
+    }
+  });
+}

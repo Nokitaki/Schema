@@ -83,3 +83,18 @@ test("workspace restoration validates values and retains invalid drafts separate
   assert.equal(saved.settings.showMinimap, true);
   assert.deepEqual(saved.positions, { valid: { x: 42, y: 12 } });
 });
+
+test("updateTableHeaderColor replaces or adds headercolor in DBML source", () => {
+  const { updateTableHeaderColor } = require("./parse-dbml");
+  const s1 = "Table customers [headercolor: #b9ddd1] {\n  id uuid\n}";
+  const res1 = updateTableHeaderColor(s1, "customers", "#ff5500");
+  assert.match(res1, /headercolor: #ff5500/);
+
+  const s2 = "Table orders {\n  id uuid\n}";
+  const res2 = updateTableHeaderColor(s2, "orders", "#334455");
+  assert.match(res2, /Table orders \[headercolor: #334455\] \{/);
+
+  const s3 = "Table users [note: 'auth'] {\n  id int\n}";
+  const res3 = updateTableHeaderColor(s3, "users", "#112233");
+  assert.match(res3, /\[note: 'auth', headercolor: #112233\]/);
+});

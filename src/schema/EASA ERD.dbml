@@ -1,0 +1,315 @@
+// Selina ERD Mapping
+// EASA ERD
+//
+// Notes on the source diagram:
+// - ACCOUNTS: ORACLE_ID and IS_PROSPECT each appeared twice in the source image
+//   (likely a copy/paste artifact) — deduplicated to one column each here.
+// - OPP_MG_CUSTOMER_PROJECTS: UPDATE_USER_ID appeared twice consecutively with no
+//   UPDATE_TS column present — deduplicated to a single UPDATE_USER_ID here.
+// - OPP_MG_CUSTOMER_OPPORTUNITIES.HW_TYPE_ID is drawn with an FK arrow into
+//   PROJECT_TYPE.PROJECT_TYPE_ID despite the column-name mismatch — kept as drawn.
+// - SOLUTION_TYPE has no connecting relationships in the source diagram.
+// - OPP_MG_CUSTOMER_OPPORTUNITIES: TER_DESING_IN_REGION_ID and the six
+//   DESING_*_DATE columns are spelled "DESING" (not "DESIGN") in the live
+//   EASA warehouse itself, confirmed via discovery\01_discover_columns.sql —
+//   kept as-is to match the real schema, not a transcription typo.
+// - ACCOUNTS.SERVICENOW_ID: confirmed spelled correctly in the live warehouse
+//   (discovery\01_discover_columns.sql), unlike DESING above — this one really
+//   was a transcription typo (was SERVICNEOW_ID) and has been corrected.
+// - ACCOUNTS.ACTIVE and PROJECT_TYPE.PROJECT_TYPE_NM: confirmed as genuine
+//   transcription typos (were ACTIVR / PROJET_TYPE_NM) and corrected, per
+//   discovery\21_discover_accounts_projecttype_solutiontype.sql, cross-checked
+//   against both the SSMS warehouse and the upstream Oracle source (res.json).
+// - PROJECT_TYPE.UPDATE_USER_IS and SOLUTION_TYPE.UPDATE_USER_IS: NOT typos —
+//   confirmed as the genuine column name in both the SSMS warehouse and the
+//   Oracle source (discovery\21_...sql / res.json). Kept as-is despite reading
+//   like a misspelling of UPDATE_USER_ID.
+// - OPP_MG_CUSTOMER_OPPORTUNITIES.TEST_PLATFOTM and PLANNED_FAB_CMPLX_LEVEL:
+//   confirmed real in both the SSMS warehouse (discovery\01_...sql) and the
+//   Oracle source (res.json), so the dbml's former TEST_PLATFORM /
+//   PLANNED_FAB_CMPLX have been corrected to match the live schema.
+// - Central EASA tables were cross-checked against live warehouse metadata
+//   from discovery\01_discover_columns.sql. Newly confirmed fields are modeled
+//   below, including standard-product, next-probe, shipment, and API fields.
+
+Table ACCOUNTS [headercolor: #8C9EFF, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  ACCOUNT_ID varchar [pk]
+  ACCOUNT_NM varchar
+  ACCOUNT_DS varchar
+  ACTIVE varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TS timestamp
+  ACCT_ROLE_ID varchar
+  ACCT_SALES_ID varchar
+  PROG_MNGR_ID varchar
+  CUSTOMER_CONTACT varchar
+  SHIP_TO_ADDRESS varchar
+  CUSTOMER_ADDRESS varchar
+  ORACLE_ID varchar
+  IS_PROSPECT varchar
+  SERVICENOW_ID varchar
+  MASTER_CUSTOMER_SYSID varchar [note: 'Live column; varchar(100); nullable.']
+}
+
+Table OPP_MG_INDUSTRIES [headercolor: #FFB6E6, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  INDUSTRY_ID varchar [pk]
+  INDUSTRY_NM varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TS timestamp
+}
+
+Table OPP_MG_INDUSTRIES_SEGMENT [headercolor: #FFB6E6, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  SEGMENT_ID varchar [pk]
+  SEGMENT_NAME varchar
+  INDUSTRY_ID varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TS timestamp
+}
+
+Table SOLUTION_TYPE [headercolor: #FFF6A5, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  SOLUTION_TYPE_ID varchar [pk]
+  SOLUTION_TYPE_NAME varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_IS varchar
+  UPDATE_TS timestamp
+  TOOL_ID varchar
+}
+
+Table OPP_MG_CUSTOMER_PROJECTS [headercolor: #8C9EFF, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  CUSTOMER_ID varchar [pk]
+  SPECIFIER_REGION_ID varchar
+  SPECIFIER_CODE varchar
+  SHIP_TO_CUSTOMER_ID varchar
+  SHIP_TO_CUSTOMER_REGION_ID varchar
+  SHIP_TO_CUSTOMER_CODE varchar
+  CUSTOMER_DEVICE_NAME varchar
+  DEVICE_PART_NUMBER varchar
+  INDUSTRY_ID varchar [ref: > OPP_MG_INDUSTRIES.INDUSTRY_ID]
+  SEGMENT_ID varchar [ref: > OPP_MG_INDUSTRIES_SEGMENT.SEGMENT_ID]
+  SUBSEGMENT_ID varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TS timestamp
+  CUSTOMER_PURCHASING_CONTACT varchar
+  CUSTOMER_TECHNICAL_CONTACT varchar
+  TER_SALES_ACCOUNT_OWNER varchar
+  OPP_MG_STAGE varchar
+  ACCOUNT_ID varchar [ref: > ACCOUNTS.ACCOUNT_ID]
+  DIS_MASTER_KEY varchar [ref: > DIS_MASTER_TABLE.DIS_MASTER_KEY]
+  CUSTOMER_CATEGORY_ID varchar [ref: > CUSTOMER_CATEGORY.CUSTOMER_CATEGORY_ID]
+  ACTIVE varchar
+  IS_STANDARDPRODUCT varchar [note: 'Live column; nvarchar(MAX); NOT NULL. Standard-product indicator.']
+  APIRES_STATUS varchar [note: 'Live column; varchar(20); nullable.']
+  APIRES_RESPONSE varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  API_PAYLOAD varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  IS_NEXPROBE varchar [note: 'Exact live spelling preserved; nvarchar(MAX); NOT NULL. Next-probe indicator.']
+}
+
+Table PROJECT_TYPE [headercolor: #FFB6E6, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  PROJECT_TYPE_ID varchar [pk]
+  PROJECT_TYPE_NM varchar
+  PROJECT_TYPE_DS varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_IS varchar
+  UPDATE_TS timestamp
+  TOOL_ID varchar
+}
+
+Table DIS_MASTER_TABLE [headercolor: #FFB6E6, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  DIS_MASTER_KEY varchar [pk]
+  ID varchar
+  ACCOUNT_ID varchar
+  CUSTOMER varchar
+  CUSTOMER_BUYER_ID varchar
+  REGION_ID varchar
+  SALES_ACCOUNT_OWNER varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TIMESTAMP timestamp
+}
+
+Table CUSTOMER_CATEGORY [headercolor: #FFB6E6, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  CUSTOMER_CATEGORY_ID varchar [pk]
+  CUSTOMER_CATEGORY_NM varchar
+  CUSTOMER_CATEGORY_DESCRIPTION varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TS timestamp
+}
+
+Table OPP_MG_CUSTOMER_OPPORTUNITIES [headercolor: #8C9EFF, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  OPPORTUNITY_ID varchar [pk]
+  CUSTOMER_PROJECT_ID varchar [ref: > OPP_MG_CUSTOMER_PROJECTS.CUSTOMER_ID]
+  TER_OPP_ID varchar
+  TER_PART_NUMBER varchar
+  TER_DESING_IN_REGION_ID varchar
+  FUNDING_TYPE varchar
+  TEST_PLATFOTM varchar [ref: > TEST_PLATFORMS.ID]
+  TEST_TYPE varchar
+  HW_TYPE_ID varchar [ref: > PROJECT_TYPE.PROJECT_TYPE_ID]
+  AWP_SEED_FILE_ID varchar [note: 'Live column; varchar(20); nullable.']
+  TESTER_CONFIGURATION_INFO varchar [note: 'Live column; varchar(20); nullable.']
+  PLANNED_DESIGN_CMPLX_LEVEL varchar
+  PLANNED_FAB_CMPLX_LEVEL varchar
+  ACTUAL_DESIGN_CMPLX_LEVEL varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  ACTUAL_FAB_CMPLX_LEVEL varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  OPP_STATUS varchar
+  TECHNICAL_CLOSURE varchar [note: 'Live column; varchar(15); nullable.']
+  COMMERCIAL_CLOSURE varchar [note: 'Live column; varchar(15); nullable.']
+  COMPETITIVE_CLOSURE varchar [note: 'Live column; varchar(15); nullable.']
+  WON_LOSS_REASON varchar [note: 'Live column; varchar(50); nullable.']
+  PROJECT_AWARD_BASELINE_DATE date
+  PROJECT_AWARD_PROJECTED_DATE date
+  PROJECT_AWARD_ACTUAL_DATE date [note: 'Live column; datetime2; nullable.']
+  DESING_START_BASELINE_DATE date
+  DESING_START_PROJECTED_DATE date
+  DESING_START_ACTUAL_DATE date
+  PROJECT_LEAD_NOTE varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TS timestamp
+  CUSTOMER_PURCHASING_CONTACT varchar
+  CUSTOMER_TECHNICAL_CONTACT varchar
+  TER_SALES_ACCOUNT_OWNER varchar
+  DIS_PROJECT_LEAD_ID varchar
+  DIS_DESIGN_LEAD_ID varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  DIS_OPERATIONS_OWNER_ID varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  DIS_REGIONAL_MANAGER_ID varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  DIS_APPS_SUPPORT_NAME varchar
+  DIS_APPS_SUPPORT_EMAIL varchar
+  DIS_APPS_SUPPORT_LOCATION_ID varchar
+  KEY_SOCKET varchar
+  DIS_MASTER_KEY varchar [ref: > DIS_MASTER_TABLE.DIS_MASTER_KEY]
+  SHARED_SOLUTION_DATA_ID varchar [ref: > DIS_SHARED_SOLUTION_DATA.SOLUTION_ID]
+  DIS_OPP_DESCRIPTION varchar
+  DESING_GERBER_OUT_DATE date
+  PROJECT_CUSTOMER_NEED_DATE date
+  LOCAL_DESIGN varchar
+  MECH_DESIGN varchar
+  SIMULATION varchar
+  DESIGN_PLANNER_NOTES varchar
+  DESIGN_CAPACITY_RESERVED varchar
+  PRIORITY_LEVEL varchar
+  DESING_APPROVAL_ACTUAL_DATE date
+  DESING_MLO_GERBER_OUT_DATE date
+  DIS_PROJECT_MANAGER varchar
+  PCB_TER_PN varchar
+  MLO_TER_PN varchar
+  SHARED_ID varchar
+  ASSY_FINISH_DATE date
+  DIB_DIAG_DATE date
+  ACTIVE varchar
+  DIS_REPEAT_COORDINATOR_ID varchar
+  DIS_TECHNICAL_SALES varchar
+  ACTUAL_GERBER_OUT_DATE date [note: 'Live column; datetime2; nullable.']
+  ACTUAL_MLO_GERBER_OUT_DATE date [note: 'Live column; datetime2; nullable.']
+  DIS_DESIGN_MANAGER varchar [note: 'Live column; nvarchar(MAX); nullable.']
+}
+
+Table TEST_PLATFORMS [headercolor: #FFB6E6, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  ID varchar [pk]
+  TEST_PLATFORM_NM varchar
+}
+
+Table DIS_SHARED_SOLUTION_DATA [headercolor: #FFB6E6, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  SOLUTION_ID varchar [pk]
+  TER_PN varchar
+  PLATFORM varchar
+  ACTUAL_DESIGN_CMPLX_LEVEL varchar
+  ACTUAL_FAB_CMPLX_LEVEL varchar
+  PLANNED_DESIGN_CMPLX_LEVEL varchar
+  PLANNED_FAB_CMPLX_LEVEL varchar
+  PROJECT_LEAD_ID varchar
+  CHDC_ACCOUNT_LEAD_ID varchar
+  CHDC_MANAGER_ID varchar
+  CHDC_DESIGNER_ID varchar
+  OPERATIONS_OWNER_ID varchar
+  REGIONAL_MANAGER_ID varchar
+  PLANNER_ID varchar
+  SUPPLIER_QUALITY_ENGINEER varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TIMESTAMP timestamp
+  CHDC_CROSS_CHECKER varchar
+  CHDC_ENGINEER_ID varchar
+  PCB_TER_PN varchar
+  MLO_TER_PN varchar
+  PROJECT_MANAGER_ID varchar
+}
+
+Table SUPPLY_CHAIN [headercolor: #FFB6E6, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  SUPPLY_CHAIN_ID varchar [pk]
+  SUPPLIER_PCB_FABRICATION_ID varchar
+  SUPPLIER_PCB_ASSEMBLY_ID varchar
+  MLO_FABRICATION_ID varchar
+  MLO_ASSEMBLY_AND_ATTACH_ID varchar
+  FLYING_PROBE_TEST_ID varchar
+  PROBE_HEAD_SOCKET_VENDOR_ID varchar
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TS timestamp
+}
+
+Table OPP_MG_NPI_REPEAT [headercolor: #8C9EFF, note: 'Live dbo table; columns verified against SQL Server metadata.'] {
+  NPI_REPEAT_ID varchar [pk]
+  PROJECTED_DATE date
+  VOLUME_FORECAST varchar
+  REPEAT_NUMBER varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  OPPORTUNITY_ID varchar [ref: > OPP_MG_CUSTOMER_OPPORTUNITIES.OPPORTUNITY_ID]
+  CREATE_USER_ID varchar
+  CREATE_TS timestamp
+  UPDATE_USER_ID varchar
+  UPDATE_TS timestamp
+  BASELINE_COMMIT_DATE date
+  ACTUAL_DATE date
+  LIKELIHOOD_AWARD_CONFIDENCE varchar
+  PROJECT_TYPE_ID varchar
+  EXPECTED_SELLING_PRICE varchar
+  EXPECTED_COGS varchar
+  EXPECTED_STANDARD_MARGIN varchar
+  QUOTE_ID varchar
+  SUPPLY_CHAIN_ID varchar [ref: > SUPPLY_CHAIN.SUPPLY_CHAIN_ID]
+  APL_USAGE_BASELINE_TARGET varchar
+  APL_USAGE_ACTUAL_RESULT varchar
+  DIB_DIAG_COVER_BASELINE_TARGET varchar
+  DIB_DIAG_COVER_ACTUAL_RESULT varchar
+  VISION_SYS_USE_BASELINE_TARGET varchar
+  VISION_SYS_USE_ACTUAL_RESULT varchar
+  AUTO_PROBE_RF_USE_BASELINE_TGT varchar
+  AUTO_PROBE_RF_USE_ACTUAL_RES varchar
+  BIN1_SER_LOC_BASELINE_TGT_ID varchar
+  BIN1_SER_LOC_ACTUAL_RES_ID varchar
+  TOTAL_REVENUE varchar
+  DIS_MASTER_KEY varchar
+  SHARED_SOLUTION_DATA_ID varchar
+  REPEAT_STATUS varchar
+  REPEAT_CUSTOMER_NEED_DATE date
+  SITE_COUNT_QTY varchar
+  MLO_SOLUTION varchar
+  ASSY_FINISH_REPEAT varchar
+  NRE_NPI varchar
+  SO_NUMBER varchar
+  CUSTOMER_COMMIT_SHIP_DATE timestamp [note: 'Live column; datetime2; nullable.']
+  CUSTOMER_COMMIT_SHIP_DATE_CHANGE_NOTE varchar [note: 'Live column; varchar(4000); nullable.']
+  CUSTOMER_HW_ACCEPTANCE_DATE timestamp [note: 'Live column; datetime2; nullable.']
+  SERVICENOW_OPPORTUNITY_ID varchar [note: 'Live column; varchar(100); nullable.']
+  APIRES_STATUS varchar [note: 'Live column; varchar(20); nullable.']
+  APIRES_RESPONSE varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  API_PAYLOAD varchar [note: 'Live column; nvarchar(MAX); nullable.']
+  IS_SPLIT_SHIPMENT varchar [note: 'Exact live column; nvarchar(MAX); nullable.']
+}
+

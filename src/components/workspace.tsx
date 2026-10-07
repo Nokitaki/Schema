@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { ArrowDownToLine, Check, ChevronRight, CircleHelp, Code2, FileCode2, FolderOpen, GitBranch, LayoutGrid, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal, Table2, Upload, X } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronRight, CircleHelp, Code2, Eye, EyeOff, FileCode2, FolderOpen, GitBranch, LayoutGrid, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal, Table2, Upload, X } from "lucide-react";
 import { Diagram, motionDuration, type DiagramInstance } from "./diagram";
 import { DetailsCard } from "./details-card";
 import { Explorer } from "./explorer";
@@ -12,6 +12,7 @@ import { layoutSchema } from "@/lib/layout";
 import { SAMPLE_NAME, SAMPLE_SOURCE } from "@/lib/sample";
 import { decodeWorkspace, INITIAL_WORKSPACE, STORAGE_KEY, type SavedWorkspace } from "@/lib/storage";
 import { MAX_SOURCE_BYTES, TABLE_WIDTH, tableHeight, type DiagramSchema, type ParseError, type ParseResult, type Positions, type ViewerSettings } from "@/lib/schema";
+import { updateTableHeaderColor } from "@/lib/parse-dbml";
 
 const SourceEditor = dynamic(() => import("./source-editor"), { ssr: false, loading: () => <div className="source-panel panel-loading">Loading editor…</div> });
 const EMPTY_SCHEMA: DiagramSchema = { tables: [], relations: [] };
@@ -29,6 +30,8 @@ export function Workspace() {
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
   const [selectedField, setSelectedField] = useState<string | null>(null);
   const [selectedRelation, setSelectedRelation] = useState<string | null>(null);
+  const [showDetails, setShowDetails] = useState(true);
+  const [detailsPosition, setDetailsPosition] = useState<{ x: number; y: number } | null>(null);
   const [status, setStatus] = useState("Opening your workspace…");
   const [draggingFile, setDraggingFile] = useState(false);
   const diagram = useRef<DiagramInstance | null>(null);
@@ -122,8 +125,31 @@ export function Workspace() {
   }, []);
   const selectRelation = useCallback((id: string) => { setSelectedRelation(id); setSelectedTable(null); setSelectedField(null); }, []);
   const clearSelection = useCallback(() => { setSelectedTable(null); setSelectedField(null); setSelectedRelation(null); }, []);
+  const toggleDetails = useCallback(() => {
+    setShowDetails((current) => {
+      const next = !current;
+      if (next && !selectedTable && !selectedRelation && schema.tables.length > 0) {
+        setSelectedTable(schema.tables[0].id);
+      }
+      return next;
+    });
+  }, [selectedTable, selectedRelation, schema.tables]);
   const changePositions = useCallback((positions: Positions) => setDocument((current) => ({ ...current, positions })), []);
   const changeSettings = useCallback((settings: ViewerSettings) => setDocument((current) => ({ ...current, settings })), []);
+  const changeTableColor = useCallback((tableId: string, newColor: string) => {
+    const table = schema.tables.find((t) => t.id === tableId);
+    if (!table) return;
+    setSchema((current) => ({
+      ...current,
+      tables: current.tables.map((t) => (t.id === tableId ? { ...t, color: newColor.toLowerCase() } : t)),
+    }));
+    setDocument((current) => {
+      const nextSource = updateTableHeaderColor(current.source, table.name, newColor);
+      const nextApplied = updateTableHeaderColor(current.appliedSource, table.name, newColor);
+      return { ...current, source: nextSource, appliedSource: nextApplied };
+    });
+    setStatus(`Updated ${table.name} header color to ${newColor.toUpperCase()}.`);
+  }, [schema.tables]);
   const initializeDiagram = useCallback((instance: DiagramInstance) => { diagram.current = instance; }, []);
 
   async function importFile(file?: File) {
@@ -166,7 +192,7 @@ export function Workspace() {
       <section className="main-panel" id="diagram-workspace" tabIndex={-1}>
         <div className="workspace-titlebar"><div><div className="eyebrow">YOUR DATABASE, CONNECTED</div><h1>{document.name.replace(/\.dbml$/i, "").replace(/[_-]/g, " ")}<span className="file-type">.dbml</span></h1><p>Every table has a place. Every connection tells a story.</p></div><div className="document-actions"><button className="button secondary" onClick={downloadSource}><ArrowDownToLine size={15} /><span className="button-label">Export</span></button><button className="button primary" onClick={() => fileInput.current?.click()} disabled={busy}><Upload size={15} /><span className="button-label">Import DBML</span></button></div></div>
         <div className="diagram-shell">
-          <div className="diagram-toolbar"><div className="toolbar-left"><button className="icon-button explorer-toggle" onClick={() => { if (window.innerWidth <= 700) { setShowExplorer(true); setMobileExplorer(!mobileExplorer); } else setShowExplorer(!showExplorer); }} aria-label={showExplorer ? "Toggle explorer" : "Show explorer"} title="Toggle explorer">{showExplorer ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button><span className="toolbar-separator" /><span className="diagram-tab"><GitBranch size={15} />Diagram</span><span className="diagram-counts"><span>{schema.tables.length} tables</span><span className="count-dot">·</span><span>{schema.relations.length} links</span></span></div><div className="toolbar-right"><button className="button ghost small" onClick={() => { setDocument((current) => ({ ...current, positions: layoutSchema(schema, current.settings.showNotes) })); fitDiagram(); setStatus("Tables arranged automatically."); }} disabled={busy || !schema.tables.length} title="Arrange tables automatically"><LayoutGrid size={15} /><span className="toolbar-button-label">Auto layout</span></button><button className={`button small ${showEditor ? "editor-toggle active" : "ghost"}`} onClick={() => setShowEditor(!showEditor)} aria-pressed={showEditor}><Code2 size={16} /><span className="toolbar-button-label">DBML editor</span>{dirty && <i className="unsaved-dot" />}</button></div></div>
+          <div className="diagram-toolbar"><div className="toolbar-left"><button className="icon-button explorer-toggle" onClick={() => { if (window.innerWidth <= 700) { setShowExplorer(true); setMobileExplorer(!mobileExplorer); } else setShowExplorer(!showExplorer); }} aria-label={showExplorer ? "Toggle explorer" : "Show explorer"} title="Toggle explorer">{showExplorer ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button><span className="toolbar-separator" /><span className="diagram-tab"><GitBranch size={15} />Diagram</span><span className="diagram-counts"><span>{schema.tables.length} tables</span><span className="count-dot">·</span><span>{schema.relations.length} links</span></span></div><div className="toolbar-right"><button className={`button small ${showDetails ? "details-toggle active" : "ghost"}`} onClick={toggleDetails} aria-pressed={showDetails} title={showDetails ? "Table & field details enabled (click to disable)" : "Table & field details disabled (click to enable)"}>{showDetails ? <Eye size={15} /> : <EyeOff size={15} />}<span className="toolbar-button-label">Details</span></button><button className="button ghost small" onClick={() => { setDocument((current) => ({ ...current, positions: layoutSchema(schema, current.settings.showNotes) })); fitDiagram(); setStatus("Tables arranged automatically."); }} disabled={busy || !schema.tables.length} title="Arrange tables automatically"><LayoutGrid size={15} /><span className="toolbar-button-label">Auto layout</span></button><button className={`button small ${showEditor ? "editor-toggle active" : "ghost"}`} onClick={() => setShowEditor(!showEditor)} aria-pressed={showEditor}><Code2 size={16} /><span className="toolbar-button-label">DBML editor</span>{dirty && <i className="unsaved-dot" />}</button></div></div>
           <div className="canvas-and-editor">
             {showEditor && <SourceEditor source={document.source} name={document.name} dirty={dirty} busy={busy} error={error} onChange={(source) => setDocument((current) => ({ ...current, source }))} onApply={() => void applySource(document.source, { fit: schema.tables.length === 0 })} onClose={() => setShowEditor(false)} />}
             <div className="diagram-canvas">
@@ -174,7 +200,7 @@ export function Workspace() {
               {busy && <div className="canvas-loading"><LoaderCircle size={19} className="spin" />{ready ? "Reading your DBML…" : "Opening your workspace…"}</div>}
               <div className="canvas-caption"><span className="canvas-caption-mark"><GitBranch size={13} /></span><span>ROOM TO EXPLORE</span></div>
               {!selectedTable && !selectedRelation && <div className="canvas-legend"><span><KeyRoundIcon /> Primary key</span><span><span className="legend-required">*</span> Required</span></div>}
-              <DetailsCard schema={schema} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onNavigate={navigate} onInspect={inspect} onClear={clearSelection} />
+              {showDetails && (selectedTable || selectedRelation) && <DetailsCard schema={schema} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} position={detailsPosition} onPositionChange={setDetailsPosition} onNavigate={navigate} onInspect={inspect} onClear={clearSelection} onTableColorChange={changeTableColor} />}
             </div>
           </div>
           <div className="diagram-bottom"><span><span className="status-dot" />{dirty ? "Diagram shows last applied DBML" : "All connections in view"}</span><span className="interaction-hint">Drag canvas to pan<span>·</span>Scroll to zoom<span>·</span>Hover a link to follow it</span></div>
