@@ -4,7 +4,37 @@ import { useCallback, useRef, useState, useEffect } from "react";
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, GripHorizontal, KeyRound, Link2, MessageSquareText, Palette, RotateCcw, Table2, X, Pin, PinOff, Plus, Pencil, Trash2, AlertTriangle, Maximize2, Minimize2 } from "lucide-react";
 import { cardinalityLabel, displayTableName, resolveCardinalityType, getFieldForeignKeys, type DiagramSchema, type SchemaRelation, type SchemaField } from "@/lib/schema";
 import { FieldEditorForm } from "./field-editor-form";
-import type { FieldInput } from "@/lib/dbml-fields";
+import type { FieldInput, FieldRelationshipInput } from "@/lib/dbml-fields";
+
+function getFieldInitialRelationship(
+  schema: DiagramSchema,
+  tableId: string,
+  fieldName: string
+): FieldRelationshipInput | null {
+  const fks = getFieldForeignKeys(schema, tableId, fieldName);
+  if (fks.length === 0) return null;
+  const rel = schema.relations.find((r) =>
+    (r.source.tableId === tableId && r.source.fieldNames.includes(fieldName)) ||
+    (r.target.tableId === tableId && r.target.fieldNames.includes(fieldName))
+  );
+  let type: ">" | "<" | "-" | "<>" = ">";
+  if (rel) {
+    if (rel.source.cardinality === "*" && rel.target.cardinality === "*") {
+      type = "<>";
+    } else if (rel.source.cardinality === "1" && rel.target.cardinality === "1") {
+      type = "-";
+    } else if (rel.source.tableId === tableId && rel.source.cardinality === "1" && rel.target.cardinality === "*") {
+      type = "<";
+    } else {
+      type = ">";
+    }
+  }
+  return {
+    type,
+    targetTable: fks[0].targetTableName,
+    targetField: fks[0].targetFieldName,
+  };
+}
 
 const DEFAULT_CARD_WIDTH = 320;
 const MIN_CARD_WIDTH = 280;
@@ -464,8 +494,11 @@ export function DetailsCard(props: DetailsCardProps) {
               <div className="details-form-container">
                 <FieldEditorForm
                   tableName={table.name}
+                  tableId={table.id}
                   initialField={field}
+                  initialRelationship={getFieldInitialRelationship(schema, table.id, field.name)}
                   existingFieldNames={table.fields.map((f) => f.name)}
+                  tables={schema.tables}
                   onSave={(updatedField) => {
                     onUpdateField?.(table.id, field.name, updatedField);
                     setEditingFieldItem(null);
@@ -611,7 +644,9 @@ export function DetailsCard(props: DetailsCardProps) {
                       <div className="details-form-container">
                         <FieldEditorForm
                           tableName={table.name}
+                          tableId={table.id}
                           existingFieldNames={table.fields.map((f) => f.name)}
+                          tables={schema.tables}
                           onSave={(newField) => {
                             onAddField(table.id, newField);
                             setIsAddingField(false);
@@ -625,8 +660,11 @@ export function DetailsCard(props: DetailsCardProps) {
                       <div className="details-form-container">
                         <FieldEditorForm
                           tableName={table.name}
+                          tableId={table.id}
                           initialField={editingFieldItem}
+                          initialRelationship={getFieldInitialRelationship(schema, table.id, editingFieldItem.name)}
                           existingFieldNames={table.fields.map((f) => f.name)}
+                          tables={schema.tables}
                           onSave={(updatedField) => {
                             onUpdateField(table.id, editingFieldItem.name, updatedField);
                             setEditingFieldItem(null);

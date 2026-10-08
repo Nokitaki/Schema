@@ -627,6 +627,149 @@ code { font-family: var(--font-mono); }
   font-weight: 600;
 }
 
+.reference-form-group {
+  margin-top: 2px;
+}
+
+.reference-config-box {
+  background: var(--surface);
+  border: 1px solid #d4e0d6;
+  border-radius: 6px;
+  padding: 10px;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: detailsFadeIn 120ms ease;
+}
+
+.reference-select-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.reference-field-col {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.reference-field-col .sub-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.form-select {
+  appearance: auto;
+  cursor: pointer;
+  background-color: var(--surface);
+  font-size: 11.5px;
+  padding: 5px 8px;
+  height: 30px;
+}
+
+.reference-summary-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.reference-connection-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--accent-strong);
+  background: var(--accent-subtle);
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid #c7ded0;
+  word-break: break-all;
+}
+
+.reference-connection-badge code {
+  color: inherit;
+  font-weight: 600;
+}
+
+.ref-arrow-symbol {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.ref-modality-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 10px;
+  margin-left: auto;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 120ms ease;
+  line-height: 1.5;
+  user-select: none;
+}
+
+.ref-modality-badge.is-mandatory {
+  background: #e6f4ea;
+  color: #137333;
+  border-color: #ceead6;
+}
+
+.ref-modality-badge.is-mandatory:hover {
+  background: #d4ebd9;
+}
+
+.ref-modality-badge.is-optional {
+  background: #f1f3f4;
+  color: #5f6368;
+  border-color: #dadce0;
+}
+
+.ref-modality-badge.is-optional:hover {
+  background: #e4e7e9;
+  color: #3c4043;
+}
+
+.match-type-btn {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: #274c77;
+  background: #edf3fa;
+  border: 1px solid #cddcf0;
+  border-radius: 4px;
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+
+.match-type-btn:hover {
+  background: #dbe8f7;
+  border-color: #274c77;
+  color: #1a365d;
+}
+
+.match-type-btn code {
+  font-weight: 700;
+}
+
 .field-editor-actions {
   display: flex;
   justify-content: flex-end;

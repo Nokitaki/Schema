@@ -177,4 +177,80 @@ Table standalone {
   assert.equal(keyOnlyFields[1].name, "customer_id");
 });
 
+test("addFieldToTable and updateFieldInTable handle relationships properly", () => {
+  const { addFieldToTable, updateFieldInTable } = require("./dbml-fields");
+  const baseSource = `
+Table customers {
+  id int [pk]
+  name varchar
+}
+
+Table orders {
+  id int [pk]
+  total decimal
+}
+`;
+
+  // 1. Add field with relationship
+  const withFk = addFieldToTable(baseSource, "orders", {
+    name: "customer_id",
+    type: "int",
+    relationship: {
+      type: ">",
+      targetTable: "customers",
+      targetField: "id",
+    },
+  });
+
+  const parsedWithFk = parseDbml(withFk);
+  assert.equal(parsedWithFk.relations.length, 1);
+  const { getFieldForeignKeys } = require("./schema");
+  const fks = getFieldForeignKeys(parsedWithFk, tableId("public", "orders"), "customer_id");
+  assert.equal(fks.length, 1);
+  assert.equal(fks[0].targetTableName, "customers");
+  assert.equal(fks[0].targetFieldName, "id");
+
+  // 2. Update field relationship to 1:1
+  const updatedRel = updateFieldInTable(withFk, "orders", "customer_id", {
+    name: "customer_id",
+    type: "int",
+    relationship: {
+      type: "-",
+      targetTable: "customers",
+      targetField: "id",
+    },
+  });
+  const parsedUpdatedRel = parseDbml(updatedRel);
+  assert.equal(parsedUpdatedRel.relations.length, 1);
+  assert.equal(parsedUpdatedRel.relations[0].source.cardinality, "1");
+  assert.equal(parsedUpdatedRel.relations[0].target.cardinality, "1");
+
+  // 3. Clear relationship
+  const clearedRel = updateFieldInTable(updatedRel, "orders", "customer_id", {
+    name: "customer_id",
+    type: "int",
+    relationship: null,
+  });
+  const parsedCleared = parseDbml(clearedRel);
+  assert.equal(parsedCleared.relations.length, 0);
+
+  // 4. Add many-to-many relationship (<>) and test optional vs mandatory
+  const withManyOptional = addFieldToTable(baseSource, "orders", {
+    name: "tag_id",
+    type: "int",
+    notNull: false,
+    relationship: {
+      type: "<>",
+      targetTable: "customers",
+      targetField: "id",
+    },
+  });
+  const parsedManyOptional = parseDbml(withManyOptional);
+  assert.equal(parsedManyOptional.relations.length, 1);
+  assert.equal(parsedManyOptional.relations[0].source.cardinality, "*");
+  assert.equal(parsedManyOptional.relations[0].target.cardinality, "*");
+  const tagField = parsedManyOptional.tables.find(t => t.name === "orders")?.fields.find(f => f.name === "tag_id");
+  assert.equal(tagField?.notNull, false);
+});
+
 

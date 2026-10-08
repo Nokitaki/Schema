@@ -1,6 +1,12 @@
 import { parseDbml } from "./parse-dbml";
 import type { SchemaField } from "./schema";
 
+export interface FieldRelationshipInput {
+  type: ">" | "<" | "-" | "<>";
+  targetTable: string;
+  targetField: string;
+}
+
 export interface FieldInput {
   name: string;
   type: string;
@@ -10,6 +16,7 @@ export interface FieldInput {
   increment?: boolean;
   defaultValue?: string;
   note?: string;
+  relationship?: FieldRelationshipInput | null;
 }
 
 /**
@@ -53,7 +60,22 @@ export function formatFieldLine(
     settings.push(`note: '${field.note.trim().replace(/'/g, "\\'")}'`);
   }
 
+  // Handle relationship
+  if (field.relationship && field.relationship.targetTable && field.relationship.targetField) {
+    const relType = field.relationship.type || ">";
+    const targetTableFmt = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(field.relationship.targetTable)
+      ? field.relationship.targetTable
+      : `"${field.relationship.targetTable}"`;
+    const targetFieldFmt = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(field.relationship.targetField)
+      ? field.relationship.targetField
+      : `"${field.relationship.targetField}"`;
+    settings.push(`ref: ${relType} ${targetTableFmt}.${targetFieldFmt}`);
+  }
+
   for (const extra of extraSettings) {
+    if (field.relationship !== undefined && /^ref\s*:/i.test(extra.trim())) {
+      continue; // Overridden by field.relationship
+    }
     if (!settings.includes(extra)) {
       settings.push(extra);
     }
@@ -269,6 +291,16 @@ export function updateFieldInTable(
     // Replace "tableName.oldFieldName" with "tableName.newFieldName"
     const refRegex = new RegExp(`(\\b(?:${escapedTable}|"${escapedTable}")\\.)(?:"${escapedOld}"|${escapedOld})\\b`, "g");
     result = result.replace(refRegex, `$1${updatedField.name}`);
+  }
+
+  // If relationship was explicitly modified (set or cleared), remove any old standalone Ref: line for this field
+  if (updatedField.relationship !== undefined) {
+    const escapedTable = tableName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const standaloneRefRegex = new RegExp(
+      `(^|\\r?\\n)[\\t ]*(?:Ref(?:\\s+[A-Za-z0-9_"]+)?\\s*:\\s*)[^\\n\\r]*\\b(?:${escapedTable}|"${escapedTable}")\\.(?:"${escapedOld}"|${escapedOld})\\b[^\\n\\r]*`,
+      "gim"
+    );
+    result = result.replace(standaloneRefRegex, "");
   }
 
   parseDbml(result);

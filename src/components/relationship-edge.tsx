@@ -346,7 +346,7 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
               <span className="edge-hover-card-dir">
                 <span>{dirInfo.arrow}</span> Jump {dirInfo.label}
               </span>
-              <span className="edge-hover-card-zoom">100%</span>
+              <span className="edge-hover-card-zoom">{data.jumpZoom ?? 100}%</span>
             </div>
             <div className="edge-hover-card-body">
               <div className="edge-hover-card-table-row">

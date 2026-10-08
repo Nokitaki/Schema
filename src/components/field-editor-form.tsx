@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Check, KeyRound, Sparkles, X, Asterisk, Fingerprint, ArrowUp10 } from "lucide-react";
-import type { SchemaField } from "@/lib/schema";
-import type { FieldInput } from "@/lib/dbml-fields";
+import { Check, KeyRound, Sparkles, X, Asterisk, Fingerprint, ArrowUp10, Link2 } from "lucide-react";
+import type { SchemaField, SchemaTable } from "@/lib/schema";
+import type { FieldInput, FieldRelationshipInput } from "@/lib/dbml-fields";
 
 const COMMON_DATA_TYPES = [
   "varchar(255)",
@@ -25,16 +25,22 @@ const COMMON_DATA_TYPES = [
 
 interface FieldEditorFormProps {
   tableName: string;
+  tableId?: string;
   initialField?: SchemaField | null;
+  initialRelationship?: FieldRelationshipInput | null;
   existingFieldNames: string[];
+  tables?: SchemaTable[];
   onSave: (field: FieldInput) => void;
   onCancel: () => void;
 }
 
 export function FieldEditorForm({
   tableName,
+  tableId,
   initialField,
+  initialRelationship,
   existingFieldNames,
+  tables = [],
   onSave,
   onCancel,
 }: FieldEditorFormProps) {
@@ -49,6 +55,62 @@ export function FieldEditorForm({
   const [defaultValue, setDefaultValue] = useState(initialField?.defaultValue || "");
   const [note, setNote] = useState(initialField?.note || "");
   const [error, setError] = useState<string | null>(null);
+
+  // Foreign key reference state
+  const [hasRelationship, setHasRelationship] = useState(Boolean(initialRelationship));
+  const [relType, setRelType] = useState<">" | "<" | "-" | "<>">(
+    initialRelationship?.type || "-"
+  );
+  const [targetTableName, setTargetTableName] = useState<string>(
+    initialRelationship?.targetTable || ""
+  );
+  const [targetFieldName, setTargetFieldName] = useState<string>(
+    initialRelationship?.targetField || ""
+  );
+
+  const selectedTargetTable = tables.find(
+    (t) => t.name.toLowerCase() === targetTableName.toLowerCase()
+  );
+  const targetTableFields = selectedTargetTable?.fields || [];
+  const selectedTargetField = targetTableFields.find(
+    (f) => f.name.toLowerCase() === targetFieldName.toLowerCase()
+  );
+
+  const handleToggleRelationship = (enabled: boolean) => {
+    setHasRelationship(enabled);
+    if (enabled && !targetTableName) {
+      // Pick first table other than current table (or current table for self-reference)
+      const candidateTable =
+        tables.find((t) => t.name.toLowerCase() !== tableName.toLowerCase()) || tables[0];
+      if (candidateTable) {
+        setTargetTableName(candidateTable.name);
+        const pk = candidateTable.fields.find((f) => f.primaryKey);
+        const chosenField = pk ? pk.name : candidateTable.fields[0]?.name || "";
+        setTargetFieldName(chosenField);
+        // Automatically sync type if field type is default varchar(255) and target has a known type
+        const targetFld = candidateTable.fields.find((f) => f.name === chosenField);
+        if (targetFld && type === "varchar(255)" && !initialField) {
+          setType(targetFld.type);
+        }
+      }
+    }
+  };
+
+  const handleTargetTableChange = (newTableName: string) => {
+    setTargetTableName(newTableName);
+    const targetTbl = tables.find((t) => t.name.toLowerCase() === newTableName.toLowerCase());
+    if (targetTbl) {
+      const pk = targetTbl.fields.find((f) => f.primaryKey);
+      const chosenField = pk ? pk.name : targetTbl.fields[0]?.name || "";
+      setTargetFieldName(chosenField);
+      const targetFld = targetTbl.fields.find((f) => f.name === chosenField);
+      if (targetFld && !initialField) {
+        setType(targetFld.type);
+      }
+    } else {
+      setTargetFieldName("");
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,6 +141,17 @@ export function FieldEditorForm({
       return;
     }
 
+    if (hasRelationship) {
+      if (!targetTableName) {
+        setError("Please choose a target table for the foreign key reference.");
+        return;
+      }
+      if (!targetFieldName) {
+        setError("Please choose a target column for the foreign key reference.");
+        return;
+      }
+    }
+
     setError(null);
     onSave({
       name: cleanName,
@@ -89,6 +162,16 @@ export function FieldEditorForm({
       increment,
       defaultValue: defaultValue.trim() || undefined,
       note: note.trim() || undefined,
+      relationship:
+        hasRelationship && targetTableName && targetFieldName
+          ? {
+              type: relType,
+              targetTable: targetTableName,
+              targetField: targetFieldName,
+            }
+          : isEditing && initialRelationship
+          ? null
+          : undefined,
     });
   };
 
@@ -206,6 +289,130 @@ export function FieldEditorForm({
             <span>Auto Increment</span>
           </label>
         </div>
+      </div>
+
+      {/* Foreign Key Reference Section */}
+      <div className="form-group reference-form-group">
+        <label>Foreign Key Reference</label>
+        <div className="attribute-toggles">
+          <label className={`toggle-chip ${hasRelationship ? "is-active" : ""}`}>
+            <input
+              type="checkbox"
+              checked={hasRelationship}
+              onChange={(e) => handleToggleRelationship(e.target.checked)}
+            />
+            <Link2 size={12} />
+            <span>Link as Foreign Key</span>
+          </label>
+        </div>
+
+        {hasRelationship && (
+          <div className="reference-config-box">
+            <div className="reference-select-row">
+              <div className="reference-field-col">
+                <label htmlFor="ref-target-table" className="sub-label">Target Table</label>
+                <select
+                  id="ref-target-table"
+                  value={targetTableName}
+                  onChange={(e) => handleTargetTableChange(e.target.value)}
+                  className="form-control form-select"
+                  required
+                >
+                  <option value="" disabled>Select target table...</option>
+                  {tables.map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.name} {t.name === tableName ? "(Self-reference)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="reference-field-col">
+                <label htmlFor="ref-target-field" className="sub-label">Target Column</label>
+                <select
+                  id="ref-target-field"
+                  value={targetFieldName}
+                  onChange={(e) => setTargetFieldName(e.target.value)}
+                  className="form-control form-select"
+                  disabled={!targetTableName}
+                  required
+                >
+                  <option value="" disabled>Select column...</option>
+                  {targetTableFields.map((f) => (
+                    <option key={f.name} value={f.name}>
+                      {f.name} ({f.type}){f.primaryKey ? " ★ PK" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="reference-field-col">
+                <label htmlFor="ref-cardinality-select" className="sub-label">Relationship Cardinality</label>
+                <select
+                  id="ref-cardinality-select"
+                  value={`${relType}:${notNull || primaryKey ? "mandatory" : "optional"}`}
+                  onChange={(e) => {
+                    const [selectedType, modality] = e.target.value.split(":") as [
+                      ">" | "<" | "-" | "<>",
+                      "mandatory" | "optional"
+                    ];
+                    setRelType(selectedType);
+                    if (modality === "optional") {
+                      setNotNull(false);
+                      if (primaryKey) setPrimaryKey(false);
+                    } else {
+                      setNotNull(true);
+                    }
+                  }}
+                  className="form-control form-select"
+                >
+                  <option value="-:mandatory">One-to-one ( - )</option>
+                  <option value="-:optional">One-to-one, Optional ( - )</option>
+                  <option value="<:mandatory">One-to-many ( &lt; )</option>
+                  <option value="<:optional">One-to-many, Optional ( &lt; )</option>
+                  <option value=">:mandatory">Many-to-one ( &gt; )</option>
+                  <option value=">:optional">Many-to-one, Optional ( &gt; )</option>
+                  <option value="<>:mandatory">Many-to-many ( &lt;&gt; )</option>
+                  <option value="<>:optional">Many-to-many, Optional ( &lt;&gt; )</option>
+                </select>
+              </div>
+            </div>
+
+            {targetTableName && targetFieldName && (
+              <div className="reference-summary-bar">
+                <div className="reference-connection-badge">
+                  <code>{tableName}.{name || "new_field"}</code>
+                  <span className="ref-arrow-symbol">
+                    {relType === ">" ? "→" : relType === "<" ? "←" : relType === "<>" ? "↔" : "—"}
+                  </span>
+                  <code>{targetTableName}.{targetFieldName}</code>
+                  <button
+                    type="button"
+                    className={`ref-modality-badge ${notNull || primaryKey ? "is-mandatory" : "is-optional"}`}
+                    onClick={() => {
+                      if (primaryKey) setPrimaryKey(false);
+                      setNotNull(!notNull);
+                    }}
+                    title={`Click to toggle: currently ${notNull || primaryKey ? "Mandatory" : "Optional"}`}
+                  >
+                    {notNull || primaryKey ? "Mandatory" : "Optional"}
+                  </button>
+                </div>
+                {selectedTargetField && selectedTargetField.type !== type && (
+                  <button
+                    type="button"
+                    className="match-type-btn"
+                    onClick={() => setType(selectedTargetField.type)}
+                    title={`Change data type to match target column "${selectedTargetField.type}"`}
+                  >
+                    <Sparkles size={11} />
+                    <span>Match type: <code>{selectedTargetField.type}</code></span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="form-group">
