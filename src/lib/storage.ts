@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, MAX_SOURCE_BYTES, type Positions, type ViewerSettings } from "./schema";
+import { DEFAULT_SETTINGS, MAX_SOURCE_BYTES, type Positions, type ViewerSettings, type TableDisplayMode } from "./schema";
 import { SAMPLE_NAME, SAMPLE_SOURCE } from "./sample";
 
 export const STORAGE_KEY = "schema:workspace:v1";
@@ -29,6 +29,16 @@ export function decodeWorkspace(raw: string | null): SavedWorkspace {
       if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) positions[id] = { x: point.x, y: point.y };
     }
   }
+  const pinnedTables: Record<string, boolean> = {};
+  if (settings?.pinnedTables && typeof settings.pinnedTables === "object") {
+    for (const [id, point] of Object.entries(settings.pinnedTables)) {
+      if (point) pinnedTables[id] = true;
+    }
+  }
+  const displayMode = settings?.tableDisplayMode;
+  const validDisplayMode: TableDisplayMode =
+    displayMode === "headers" || displayMode === "keys" ? displayMode : "all";
+
   return {
     version: 1,
     name: typeof value.name === "string" ? value.name : "untitled.dbml",
@@ -39,6 +49,10 @@ export function decodeWorkspace(raw: string | null): SavedWorkspace {
       showNotes: typeof settings?.showNotes === "boolean" ? settings.showNotes : true,
       showMinimap: typeof settings?.showMinimap === "boolean" ? settings.showMinimap : true,
       relationshipNotation: settings?.relationshipNotation === "numeric" ? "numeric" : "crowsfoot",
+      pinnedTables,
+      showDetails: typeof settings?.showDetails === "boolean" ? settings.showDetails : true,
+      tableDisplayMode: validDisplayMode,
+      hideUnlinked: Boolean(settings?.hideUnlinked),
     },
   };
 }

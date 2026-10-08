@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, ConnectionMode, MiniMap, ReactFlow, useReactFlow, useViewport, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
 import { Focus, Minus, Plus, Scan, Table2 } from "lucide-react";
-import { handleId, TABLE_WIDTH, displayTableName, resolveCardinalityType, type DiagramSchema, type Positions, type ViewerSettings } from "@/lib/schema";
+import { handleId, TABLE_WIDTH, displayTableName, resolveCardinalityType, getLinkedTableIds, isFieldForeignKey, type DiagramSchema, type Positions, type ViewerSettings, type SchemaTable } from "@/lib/schema";
 import { TableNode, type TableFlowNode } from "./table-node";
 import { RelationshipEdge, type RelationshipFlowEdge } from "./relationship-edge";
 
@@ -17,18 +17,22 @@ interface DiagramProps {
   positions: Positions;
   settings: ViewerSettings;
   selectedTable: string | null;
+  selectedField: string | null;
   selectedRelation: string | null;
   onPositionsChange: (positions: Positions) => void;
   onInspect: (tableId: string, fieldName?: string) => void;
   onRelationSelect: (relationId: string) => void;
-  onNavigate: (tableId: string) => void;
+  onNavigate: (tableId: string, fieldName?: string) => void;
   onInit: (instance: DiagramInstance) => void;
   onClearSelection: () => void;
   onSettingsChange?: (settings: ViewerSettings) => void;
+  onTogglePin?: (tableId: string) => void;
+  onStartAddField?: (tableId: string) => void;
 }
 
 export function Diagram(props: DiagramProps) {
-  const { schema, positions, settings, onInspect, onNavigate, onSettingsChange } = props;
+  const { schema, positions, settings, onInspect, onNavigate, onSettingsChange, onTogglePin, onStartAddField } = props;
+
   const connected = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const relation of schema.relations) {
@@ -40,38 +44,126 @@ export function Diagram(props: DiagramProps) {
     }
     return map;
   }, [schema]);
+
+  const linkedTableIds = useMemo(() => getLinkedTableIds(schema.relations), [schema.relations]);
+
+  const visibleTables = useMemo(() => {
+    if (!settings.hideUnlinked) return schema.tables;
+    return schema.tables.filter((t) => linkedTableIds.has(t.id));
+  }, [schema.tables, settings.hideUnlinked, linkedTableIds]);
+
+  const foreignKeyFieldNames = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const table of schema.tables) {
+      const fks: string[] = [];
+      for (const f of table.fields) {
+        if (isFieldForeignKey(schema, table.id, f.name)) {
+          fks.push(f.name);
+        }
+      }
+      map.set(table.id, fks);
+    }
+    return map;
+  }, [schema]);
+
+  const { activeRelationIds, highlightedFieldsByTable } = useMemo(() => {
+    const relSet = new Set<string>();
+    const fieldMap = new Map<string, string[]>();
+
+    if (!props.selectedTable || !props.selectedField) {
+      return { activeRelationIds: relSet, highlightedFieldsByTable: fieldMap };
+    }
+
+    const selTable = props.selectedTable;
+    const selField = props.selectedField;
+
+    const addField = (tableId: string, fieldName: string) => {
+      const existing = fieldMap.get(tableId) ?? [];
+      if (!existing.includes(fieldName)) {
+        fieldMap.set(tableId, [...existing, fieldName]);
+      }
+    };
+
+    addField(selTable, selField);
+
+    for (const rel of schema.relations) {
+      const isSource = rel.source.tableId === selTable && rel.source.fieldNames.includes(selField);
+      const isTarget = rel.target.tableId === selTable && rel.target.fieldNames.includes(selField);
+
+      if (isSource) {
+        relSet.add(rel.id);
+        const idx = rel.source.fieldNames.indexOf(selField);
+        const targetFieldName = rel.target.fieldNames[idx] || rel.target.fieldNames[0];
+        if (targetFieldName) {
+          addField(rel.target.tableId, targetFieldName);
+        }
+      } else if (isTarget) {
+        relSet.add(rel.id);
+        const idx = rel.target.fieldNames.indexOf(selField);
+        const sourceFieldName = rel.source.fieldNames[idx] || rel.source.fieldNames[0];
+        if (sourceFieldName) {
+          addField(rel.source.tableId, sourceFieldName);
+        }
+      }
+    }
+
+    return { activeRelationIds: relSet, highlightedFieldsByTable: fieldMap };
+  }, [schema.relations, props.selectedTable, props.selectedField]);
+
+  const createTableNode = useCallback(
+    (table: SchemaTable, existing?: TableFlowNode): TableFlowNode => {
+      const isPinned = Boolean(settings.pinnedTables?.[table.id]);
+      return {
+        id: table.id,
+        type: "table" as const,
+        position: positions[table.id] ?? existing?.position ?? { x: 0, y: 0 },
+        selected: table.id === props.selectedTable,
+        draggable: !isPinned,
+        dragHandle: isPinned ? undefined : ".table-card-header",
+        ariaLabel: `${displayTableName(table)} table, ${table.fields.length} fields`,
+        style: { width: TABLE_WIDTH },
+        measured: existing?.measured,
+        data: {
+          table,
+          connectedFields: [...(connected.get(table.id) ?? [])],
+          foreignKeyFieldNames: foreignKeyFieldNames.get(table.id) ?? [],
+          highlightedFieldNames: highlightedFieldsByTable.get(table.id) ?? [],
+          showNotes: settings.showNotes,
+          displayMode: settings.tableDisplayMode ?? "all",
+          onInspect,
+          selectedField: props.selectedTable === table.id ? props.selectedField : null,
+          isPinned,
+          onTogglePin,
+          onStartAddField,
+        },
+      };
+    },
+    [
+      settings.pinnedTables,
+      settings.showNotes,
+      settings.tableDisplayMode,
+      positions,
+      props.selectedTable,
+      props.selectedField,
+      connected,
+      foreignKeyFieldNames,
+      highlightedFieldsByTable,
+      onInspect,
+      onTogglePin,
+      onStartAddField,
+    ]
+  );
+
   const [nodes, setNodes] = useState<TableFlowNode[]>(() =>
-    schema.tables.map((table) => ({
-      id: table.id,
-      type: "table",
-      position: positions[table.id] ?? { x: 0, y: 0 },
-      selected: table.id === props.selectedTable,
-      dragHandle: ".table-card-header",
-      ariaLabel: `${displayTableName(table)} table, ${table.fields.length} fields`,
-      style: { width: TABLE_WIDTH },
-      data: { table, connectedFields: [...(connected.get(table.id) ?? [])], showNotes: settings.showNotes, onInspect },
-    }))
+    visibleTables.map((table) => createTableNode(table))
   );
 
   useEffect(() => {
     setNodes((currentNodes) => {
       const currentMap = new Map(currentNodes.map((n) => [n.id, n]));
-      return schema.tables.map((table) => {
-        const existing = currentMap.get(table.id);
-        return {
-          id: table.id,
-          type: "table" as const,
-          position: positions[table.id] ?? existing?.position ?? { x: 0, y: 0 },
-          selected: table.id === props.selectedTable,
-          dragHandle: ".table-card-header",
-          ariaLabel: `${displayTableName(table)} table, ${table.fields.length} fields`,
-          style: { width: TABLE_WIDTH },
-          measured: existing?.measured,
-          data: { table, connectedFields: [...(connected.get(table.id) ?? [])], showNotes: settings.showNotes, onInspect },
-        };
-      });
+      return visibleTables.map((table) => createTableNode(table, currentMap.get(table.id)));
     });
-  }, [schema, positions, props.selectedTable, connected, settings.showNotes, onInspect]);
+  }, [visibleTables, createTableNode]);
 
   const edges: RelationshipFlowEdge[] = useMemo(() => schema.relations.flatMap((relation) => {
     const sourceTable = schema.tables.find((table) => table.id === relation.source.tableId);
@@ -79,6 +171,8 @@ export function Diagram(props: DiagramProps) {
     if (!sourceTable || !targetTable) return [];
     const self = sourceTable.id === targetTable.id;
     const sourceOnLeft = (positions[sourceTable.id]?.x ?? 0) < (positions[targetTable.id]?.x ?? 0);
+    const isRelationActive = activeRelationIds.has(relation.id);
+
     // A composite reference keeps one path per field pair, with a shared relationship inspector.
     return relation.source.fieldNames.map((fieldName, index) => {
       const sourceField = sourceTable.fields.find((f) => f.name === fieldName);
@@ -94,12 +188,14 @@ export function Diagram(props: DiagramProps) {
         target: targetTable.id,
         sourceHandle: handleId(fieldName, self || sourceOnLeft ? "right" : "left"),
         targetHandle: handleId(targetFieldName, self || !sourceOnLeft ? "right" : "left"),
-        selected: props.selectedRelation === relation.id,
+        selected: props.selectedRelation === relation.id || isRelationActive,
         ariaLabel: `Relationship ${displayTableName(sourceTable)}.${fieldName} to ${displayTableName(targetTable)}.${targetFieldName}`,
         data: {
           relation,
           sourceName: displayTableName(sourceTable),
           targetName: displayTableName(targetTable),
+          sourceColor: sourceTable.color,
+          targetColor: targetTable.color,
           sourceCardinalityType,
           targetCardinalityType,
           relationshipNotation: settings.relationshipNotation,
@@ -110,7 +206,7 @@ export function Diagram(props: DiagramProps) {
         },
       };
     });
-  }), [schema, positions, props.selectedRelation, settings, onNavigate, onSettingsChange]);
+  }), [schema, positions, props.selectedRelation, activeRelationIds, settings, onNavigate, onSettingsChange]);
 
   const onNodesChange = useCallback((changes: NodeChange<TableFlowNode>[]) => {
     setNodes((nds) => applyNodeChanges(changes, nds));
@@ -134,9 +230,9 @@ export function Diagram(props: DiagramProps) {
     aria-label="Database diagram"
   >
     <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#cbd5ce" />
-    {settings.showMinimap && schema.tables.length > 0 && <MiniMap nodeColor={(node) => (node.data as TableFlowNode["data"]).table.color} nodeStrokeColor="#aebbb5" nodeBorderRadius={3} maskColor="rgba(244,247,244,.7)" pannable zoomable ariaLabel="Diagram overview" position="bottom-right" />}
+    {settings.showMinimap && visibleTables.length > 0 && <MiniMap nodeColor={(node) => (node.data as TableFlowNode["data"]).table.color} nodeStrokeColor="#aebbb5" nodeBorderRadius={3} maskColor="rgba(244,247,244,.7)" pannable zoomable ariaLabel="Diagram overview" position="bottom-right" />}
     <CanvasControls />
-    {schema.tables.length === 0 && <div className="canvas-empty"><Table2 size={32} /><h2>A blank canvas, full of possibility.</h2><p>Import a DBML file or add a table in the editor.</p></div>}
+    {visibleTables.length === 0 && <div className="canvas-empty"><Table2 size={32} /><h2>{schema.tables.length > 0 ? "All tables are currently unlinked & hidden." : "A blank canvas, full of possibility."}</h2><p>{schema.tables.length > 0 ? "Click 'Unlinked hidden' on the toolbar to show all tables." : "Import a DBML file or add a table in the editor."}</p></div>}
   </ReactFlow>;
 }
 

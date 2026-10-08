@@ -10,6 +10,8 @@ export type RelationshipData = {
   relation: SchemaRelation;
   sourceName: string;
   targetName: string;
+  sourceColor?: string;
+  targetColor?: string;
   sourceCardinalityType: CardinalityType;
   targetCardinalityType: CardinalityType;
   relationshipNotation?: RelationshipNotation;
@@ -103,35 +105,62 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
   const leave = () => { leaveTimer.current = setTimeout(() => setHovered(false), 200); };
   const visible = (hovered || selected) && zoom * 100 + 0.5 >= data.visibilityZoom;
   const active = hovered || selected;
-  const strokeColor = active ? "#24745d" : data.relation.color ?? "#92a99f";
+
+  // Use table header colors when active (clicked or hovered)
+  const sourceColor = data.sourceColor || "#24745d";
+  const targetColor = data.targetColor || data.sourceColor || "#24745d";
+  const isSameColor = sourceColor.toLowerCase() === targetColor.toLowerCase();
+  const gradId = `link-grad-${id.replace(/[^a-zA-Z0-9-_]/g, "_")}`;
+
+  const activeStroke = isSameColor ? sourceColor : `url(#${gradId})`;
+  const strokeColor = active ? activeStroke : (data.relation.color ?? "#92a99f");
+  const sourceMarkerColor = active ? sourceColor : (data.relation.color ?? "#92a99f");
+  const targetMarkerColor = active ? targetColor : (data.relation.color ?? "#92a99f");
   const useCrowsFoot = data.relationshipNotation !== "numeric";
 
   // Dynamically position table buttons based on their actual physical positions on the canvas
   const sourceIsLeft = sourceX <= targetX;
   const leftTable = sourceIsLeft
-    ? { id: props.source, name: data.sourceName }
-    : { id: props.target, name: data.targetName };
+    ? { id: props.source, name: data.sourceName, color: sourceColor }
+    : { id: props.target, name: data.targetName, color: targetColor };
   const rightTable = sourceIsLeft
-    ? { id: props.target, name: data.targetName }
-    : { id: props.source, name: data.sourceName };
+    ? { id: props.target, name: data.targetName, color: targetColor }
+    : { id: props.source, name: data.sourceName, color: sourceColor };
 
   return <>
+    <defs>
+      {active && !isSameColor && (
+        <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1={sourceX} y1={sourceY} x2={targetX} y2={targetY}>
+          <stop offset="0%" stopColor={sourceColor} />
+          <stop offset="100%" stopColor={targetColor} />
+        </linearGradient>
+      )}
+    </defs>
     <g
       style={{ cursor: "pointer" }}
       onMouseEnter={(event) => { setAnchor(screenToFlowPosition({ x: event.clientX, y: event.clientY })); enter(); }}
       onMouseMove={(event) => { setAnchor(screenToFlowPosition({ x: event.clientX, y: event.clientY })); enter(); }}
       onMouseLeave={leave}
     >
-      <BaseEdge id={id} path={path} interactionWidth={28} style={{ stroke: strokeColor, strokeWidth: active ? 2.6 : 1.5 }} />
+      <BaseEdge
+        id={id}
+        path={path}
+        interactionWidth={28}
+        style={{
+          stroke: strokeColor,
+          strokeWidth: active ? 2.8 : 1.5,
+          filter: active ? "drop-shadow(0 1px 3px rgba(0,0,0,0.18))" : undefined
+        }}
+      />
       {useCrowsFoot ? (
         <>
-          <CrowsFootMarker x={sourceX} y={sourceY} position={props.sourcePosition} type={data.sourceCardinalityType} color={strokeColor} strokeWidth={active ? 2.4 : 1.8} />
-          <CrowsFootMarker x={targetX} y={targetY} position={props.targetPosition} type={data.targetCardinalityType} color={strokeColor} strokeWidth={active ? 2.4 : 1.8} />
+          <CrowsFootMarker x={sourceX} y={sourceY} position={props.sourcePosition} type={data.sourceCardinalityType} color={sourceMarkerColor} strokeWidth={active ? 2.6 : 1.8} />
+          <CrowsFootMarker x={targetX} y={targetY} position={props.targetPosition} type={data.targetCardinalityType} color={targetMarkerColor} strokeWidth={active ? 2.6 : 1.8} />
         </>
       ) : (
         <>
-          <text className="edge-cardinality" x={sourceX + (props.sourcePosition === "right" ? 14 : -14)} y={sourceY - 8} textAnchor="middle">{data.relation.source.cardinality}</text>
-          <text className="edge-cardinality" x={targetX + (props.targetPosition === "right" ? 14 : -14)} y={targetY - 8} textAnchor="middle">{data.relation.target.cardinality}</text>
+          <text className="edge-cardinality" fill={active ? sourceMarkerColor : undefined} x={sourceX + (props.sourcePosition === "right" ? 14 : -14)} y={sourceY - 8} textAnchor="middle">{data.relation.source.cardinality}</text>
+          <text className="edge-cardinality" fill={active ? targetMarkerColor : undefined} x={targetX + (props.targetPosition === "right" ? 14 : -14)} y={targetY - 8} textAnchor="middle">{data.relation.target.cardinality}</text>
         </>
       )}
     </g>

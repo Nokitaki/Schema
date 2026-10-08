@@ -79,12 +79,18 @@ export function cardinalityLabel(type: CardinalityType): string {
   }
 }
 
+export type TableDisplayMode = "all" | "keys" | "headers";
+
 export interface ViewerSettings {
   visibilityZoom: number;
   jumpZoom: number;
   showNotes: boolean;
   showMinimap: boolean;
   relationshipNotation?: RelationshipNotation;
+  pinnedTables?: Record<string, boolean>;
+  showDetails?: boolean;
+  tableDisplayMode?: TableDisplayMode;
+  hideUnlinked?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ViewerSettings = {
@@ -93,14 +99,42 @@ export const DEFAULT_SETTINGS: ViewerSettings = {
   showNotes: true,
   showMinimap: true,
   relationshipNotation: "crowsfoot",
+  pinnedTables: {},
+  showDetails: true,
+  tableDisplayMode: "all",
+  hideUnlinked: false,
 };
 
 export const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 export const TABLE_WIDTH = 284;
 export const FIELD_HEIGHT = 32;
 
-export function tableHeight(table: SchemaTable, showNotes = true) {
-  return 62 + table.fields.length * FIELD_HEIGHT + (showNotes && table.note ? 48 : 0) + 10;
+export function tableHeight(
+  table: SchemaTable,
+  showNotes = true,
+  displayMode: TableDisplayMode = "all",
+  foreignKeyFieldNames?: string[]
+) {
+  if (displayMode === "headers") {
+    return 62;
+  }
+  let fieldCount = table.fields.length;
+  if (displayMode === "keys") {
+    const keyFields = table.fields.filter(
+      (f) => f.primaryKey || foreignKeyFieldNames?.includes(f.name)
+    );
+    fieldCount = Math.max(1, keyFields.length);
+  }
+  return 62 + fieldCount * FIELD_HEIGHT + (showNotes && table.note && displayMode === "all" ? 48 : 0) + 10;
+}
+
+export function getLinkedTableIds(relations: SchemaRelation[]): Set<string> {
+  const linked = new Set<string>();
+  for (const relation of relations) {
+    linked.add(relation.source.tableId);
+    linked.add(relation.target.tableId);
+  }
+  return linked;
 }
 
 export function displayTableName(table: SchemaTable) {
@@ -121,3 +155,85 @@ export function headerTextColor(color: string) {
   const luminance = channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
   return luminance > 0.179 ? "#142320" : "#ffffff";
 }
+
+export interface FieldForeignKey {
+  relation: SchemaRelation;
+  targetTableId: string;
+  targetTableName: string;
+  targetFieldName: string;
+}
+
+export function getFieldForeignKeys(
+  schema: DiagramSchema,
+  tableId: string,
+  fieldName: string
+): FieldForeignKey[] {
+  const table = schema.tables.find((t) => t.id === tableId);
+  if (!table) return [];
+  const field = table.fields.find((f) => f.name === fieldName);
+  if (!field) return [];
+
+  const foreignKeys: FieldForeignKey[] = [];
+
+  for (const relation of schema.relations) {
+    const isSource = relation.source.tableId === tableId && relation.source.fieldNames.includes(fieldName);
+    const isTarget = relation.target.tableId === tableId && relation.target.fieldNames.includes(fieldName);
+
+    if (!isSource && !isTarget) continue;
+
+    const myEndpoint = isSource ? relation.source : relation.target;
+    const otherEndpoint = isSource ? relation.target : relation.source;
+
+    const myCard = myEndpoint.cardinality;
+    const otherCard = otherEndpoint.cardinality;
+
+    const otherTable = schema.tables.find((t) => t.id === otherEndpoint.tableId);
+    const fieldIndex = myEndpoint.fieldNames.indexOf(fieldName);
+    const targetFieldName = otherEndpoint.fieldNames[fieldIndex] || otherEndpoint.fieldNames[0] || "";
+    const otherField = otherTable?.fields.find((f) => f.name === targetFieldName);
+
+    let isFk = false;
+
+    if (myCard === "*" || myCard === ">") {
+      isFk = true;
+    } else if (otherCard === "*" || otherCard === ">") {
+      isFk = false;
+    } else {
+      // 1-to-1 or unconstrained
+      if (!field.primaryKey && otherField?.primaryKey) {
+        isFk = true;
+      } else if (field.primaryKey && !otherField?.primaryKey) {
+        isFk = false;
+      } else {
+        if (isTarget) {
+          isFk = true;
+        } else if (isSource && fieldName.toLowerCase().endsWith("_id") && !targetFieldName.toLowerCase().endsWith("_id")) {
+          isFk = true;
+        }
+      }
+    }
+
+    if (isFk) {
+      const targetTableName = otherTable ? displayTableName(otherTable) : (otherEndpoint.tableId.split("::")[1] || otherEndpoint.tableId);
+      if (!foreignKeys.some((fk) => fk.targetTableId === otherEndpoint.tableId && fk.targetFieldName === targetFieldName)) {
+        foreignKeys.push({
+          relation,
+          targetTableId: otherEndpoint.tableId,
+          targetTableName,
+          targetFieldName,
+        });
+      }
+    }
+  }
+
+  return foreignKeys;
+}
+
+export function isFieldForeignKey(
+  schema: DiagramSchema,
+  tableId: string,
+  fieldName: string
+): boolean {
+  return getFieldForeignKeys(schema, tableId, fieldName).length > 0;
+}
+

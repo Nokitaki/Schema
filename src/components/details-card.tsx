@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, GripHorizontal, KeyRound, MessageSquareText, Palette, RotateCcw, Table2, X } from "lucide-react";
-import { cardinalityLabel, displayTableName, resolveCardinalityType, type DiagramSchema, type SchemaRelation } from "@/lib/schema";
+import { useCallback, useRef, useState, useEffect } from "react";
+import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, GripHorizontal, KeyRound, Link2, MessageSquareText, Palette, RotateCcw, Table2, X, Pin, PinOff, Plus, Pencil, Trash2, AlertTriangle } from "lucide-react";
+import { cardinalityLabel, displayTableName, resolveCardinalityType, getFieldForeignKeys, type DiagramSchema, type SchemaRelation, type SchemaField } from "@/lib/schema";
+import { FieldEditorForm } from "./field-editor-form";
+import type { FieldInput } from "@/lib/dbml-fields";
 
 const PRESET_HEADER_COLORS = [
   "#b9ddd1", // Sage / Mint
@@ -26,18 +28,66 @@ interface DetailsCardProps {
   selectedRelation: string | null;
   position: { x: number; y: number } | null;
   onPositionChange: (pos: { x: number; y: number } | null) => void;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: string, fieldName?: string) => void;
   onInspect: (id: string, field?: string) => void;
   onClear: () => void;
   onTableColorChange?: (tableId: string, color: string) => void;
+  remarks?: Record<string, string>;
+  canEditRemarks?: boolean;
+  onRemarkChange?: (targetType: "table" | "field", targetName: string, text: string) => void;
+  pinnedTables?: Record<string, boolean>;
+  onTogglePin?: (tableId: string) => void;
+  onAddField?: (tableId: string, field: FieldInput) => void;
+  onUpdateField?: (tableId: string, oldFieldName: string, updatedField: FieldInput) => void;
+  onDeleteField?: (tableId: string, fieldName: string) => void;
+  isAddingFieldProp?: boolean;
+  onSetIsAddingField?: (isAdding: boolean) => void;
 }
 
 export function DetailsCard(props: DetailsCardProps) {
-  const { schema, selectedTable, selectedField, selectedRelation, position, onPositionChange, onNavigate, onInspect, onClear, onTableColorChange } = props;
+  const {
+    schema,
+    selectedTable,
+    selectedField,
+    selectedRelation,
+    position,
+    onPositionChange,
+    onNavigate,
+    onInspect,
+    onClear,
+    onTableColorChange,
+    remarks = {},
+    canEditRemarks = false,
+    onRemarkChange,
+    pinnedTables,
+    onTogglePin,
+    onAddField,
+    onUpdateField,
+    onDeleteField,
+    isAddingFieldProp,
+    onSetIsAddingField,
+  } = props;
   const [showColorPicker, setShowColorPicker] = useState(false);
+  const [editingRemark, setEditingRemark] = useState(false);
+  const [remarkInput, setRemarkInput] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [localIsAddingField, setLocalIsAddingField] = useState(false);
+  const [editingFieldItem, setEditingFieldItem] = useState<SchemaField | null>(null);
+  const [deletingFieldItem, setDeletingFieldItem] = useState<SchemaField | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
+
+  const isAddingField = isAddingFieldProp !== undefined ? isAddingFieldProp : localIsAddingField;
+  const setIsAddingField = (val: boolean) => {
+    setLocalIsAddingField(val);
+    onSetIsAddingField?.(val);
+  };
+
+  useEffect(() => {
+    // Reset temporary states on table/field selection change
+    setEditingFieldItem(null);
+    setDeletingFieldItem(null);
+  }, [selectedTable, selectedField]);
 
   const resetPosition = useCallback(() => {
     setIsResetting(true);
@@ -97,8 +147,12 @@ export function DetailsCard(props: DetailsCardProps) {
   const table = schema.tables.find((item) => item.id === selectedTable);
   const field = table?.fields.find((item) => item.name === selectedField);
   const relation = schema.relations.find((item) => item.id === selectedRelation);
+  const foreignKeys = (table && field) ? getFieldForeignKeys(schema, table.id, field.name) : [];
 
   if (!table && !relation) return null;
+
+  const targetKey = field ? `${table?.name}.${field.name}` : table?.name;
+  const currentRemark = targetKey ? remarks[targetKey] || "" : "";
 
   return (
     <aside
@@ -156,16 +210,55 @@ export function DetailsCard(props: DetailsCardProps) {
             <div className="details-title-row">
               <span className="details-color-indicator" style={{ background: table.color }} />
               <h2>{field ? field.name : displayTableName(table)}</h2>
-              {!field && onTableColorChange && (
-                <button
-                  className="icon-button details-color-picker-trigger"
-                  onClick={() => setShowColorPicker(!showColorPicker)}
-                  title="Customize table header color"
-                  aria-label="Customize table header color"
-                  aria-expanded={showColorPicker}
-                >
-                  <Palette size={14} />
-                </button>
+              {field ? (
+                <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "4px" }}>
+                  <button
+                    className="icon-button details-field-action-btn"
+                    onClick={() => {
+                      setEditingFieldItem(field);
+                      setDeletingFieldItem(null);
+                    }}
+                    title="Edit field properties"
+                    aria-label="Edit field properties"
+                  >
+                    <Pencil size={13} />
+                  </button>
+                  <button
+                    className="icon-button details-field-action-btn delete-action"
+                    onClick={() => {
+                      setDeletingFieldItem(field);
+                      setEditingFieldItem(null);
+                    }}
+                    title="Delete field"
+                    aria-label="Delete field"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ) : (
+                <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "4px" }}>
+                  {onTogglePin && (
+                    <button
+                      className={`icon-button details-pin-btn ${pinnedTables?.[table.id] ? "is-pinned" : ""}`}
+                      onClick={() => onTogglePin(table.id)}
+                      title={pinnedTables?.[table.id] ? "Position is pinned & locked (click to unpin)" : "Pin position & lock table"}
+                      aria-label={pinnedTables?.[table.id] ? "Unpin table position" : "Pin table position"}
+                    >
+                      {pinnedTables?.[table.id] ? <PinOff size={14} /> : <Pin size={14} />}
+                    </button>
+                  )}
+                  {onTableColorChange && (
+                    <button
+                      className="icon-button details-color-picker-trigger"
+                      onClick={() => setShowColorPicker(!showColorPicker)}
+                      title="Customize table header color"
+                      aria-label="Customize table header color"
+                      aria-expanded={showColorPicker}
+                    >
+                      <Palette size={14} />
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -203,57 +296,275 @@ export function DetailsCard(props: DetailsCardProps) {
               </div>
             )}
 
-            <div className="detail-meta">
-              {field ? (
-                <>
-                  <code>{field.type}</code>
-                  <span>in <strong>{table.name}</strong></span>
-                </>
-              ) : (
-                <>
-                  <Table2 size={13} />
-                  <span>{table.fields.length} fields</span>
-                  <span>·</span>
-                  <span>{table.schema}</span>
-                </>
-              )}
-            </div>
-
-            {field && (
-              <div className="field-badges">
-                {field.primaryKey && <span><KeyRound size={11} />Primary key</span>}
-                {field.notNull && <span>Required</span>}
-                {field.unique && <span>Unique</span>}
-                {field.increment && <span>Auto increment</span>}
+            {/* Field View: In-place Edit Form or Delete Confirmation */}
+            {field && editingFieldItem && (
+              <div className="details-form-container">
+                <FieldEditorForm
+                  tableName={table.name}
+                  initialField={field}
+                  existingFieldNames={table.fields.map((f) => f.name)}
+                  onSave={(updatedField) => {
+                    onUpdateField?.(table.id, field.name, updatedField);
+                    setEditingFieldItem(null);
+                  }}
+                  onCancel={() => setEditingFieldItem(null)}
+                />
               </div>
             )}
 
-            {field?.defaultValue !== undefined && (
-              <p className="default-value">Default <code>{field.defaultValue}</code></p>
+            {field && deletingFieldItem && (
+              <div className="field-delete-confirm">
+                <div className="delete-confirm-text">
+                  <AlertTriangle size={15} className="delete-alert-icon" />
+                  <span>
+                    Delete field <strong>{field.name}</strong> from <strong>{table.name}</strong>? Foreign keys referencing this field will also be removed.
+                  </span>
+                </div>
+                <div className="delete-confirm-actions">
+                  <button
+                    type="button"
+                    className="button secondary small"
+                    onClick={() => setDeletingFieldItem(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="button danger small"
+                    onClick={() => {
+                      onDeleteField?.(table.id, field.name);
+                      setDeletingFieldItem(null);
+                    }}
+                  >
+                    <Trash2 size={12} />
+                    <span>Delete Field</span>
+                  </button>
+                </div>
+              </div>
             )}
 
-            <div className="detail-note">
-              <span><MessageSquareText size={13} />{field ? "Field note" : "Table note"}</span>
-              <p>{(field ? field.note : table.note) || "No note yet."}</p>
-            </div>
-
-            {field ? (
-              <button className="text-button" onClick={() => onInspect(table.id)}>
-                View {table.name} table details <ArrowUpRight size={13} />
-              </button>
-            ) : (
-              table.fields.some((f) => f.note) && (
-                <div className="details-fields-list">
-                  <span className="details-subtitle">FIELDS WITH NOTES</span>
-                  {table.fields.filter((f) => f.note).map((f) => (
-                    <button key={f.name} onClick={() => onInspect(table.id, f.name)}>
-                      <MessageSquareText size={12} />
-                      <code>{f.name}</code>
-                      <ChevronRight size={12} />
-                    </button>
-                  ))}
+            {(!field || (!editingFieldItem && !deletingFieldItem)) && (
+              <>
+                <div className="detail-meta">
+                  {field ? (
+                    <>
+                      <code>{field.type}</code>
+                      <span>in <strong>{table.name}</strong></span>
+                    </>
+                  ) : (
+                    <>
+                      <Table2 size={13} />
+                      <span>{table.fields.length} fields</span>
+                      <span>·</span>
+                      <span>{table.schema}</span>
+                    </>
+                  )}
                 </div>
-              )
+
+                {field && (
+                  <div className="field-badges">
+                    {field.primaryKey && <span><KeyRound size={11} />Primary key</span>}
+                    {foreignKeys.map((fk, idx) => (
+                      <span
+                        key={idx}
+                        className="foreign-key-badge"
+                        onClick={() => onNavigate(fk.targetTableId, fk.targetFieldName)}
+                        title={`Foreign key referencing ${fk.targetTableName}.${fk.targetFieldName} (click to navigate)`}
+                      >
+                        <Link2 size={11} />Foreign key
+                      </span>
+                    ))}
+                    {field.notNull && <span>Required</span>}
+                    {field.unique && <span>Unique</span>}
+                    {field.increment && <span>Auto increment</span>}
+                  </div>
+                )}
+
+                {field?.defaultValue !== undefined && (
+                  <p className="default-value">Default <code>{field.defaultValue}</code></p>
+                )}
+
+                <div className="detail-note">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <MessageSquareText size={13} />
+                      {field ? "Field note" : "Table note"}
+                    </span>
+                    {canEditRemarks && !editingRemark && (
+                      <button onClick={() => { setEditingRemark(true); setRemarkInput(currentRemark || (field ? field.note : table.note) || ""); }} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '2px', display: 'flex' }} title="Edit note">
+                        <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
+                      </button>
+                    )}
+                  </div>
+                  
+                  {editingRemark ? (
+                    <div style={{ marginTop: '8px' }}>
+                      <textarea
+                        autoFocus
+                        value={remarkInput}
+                        onChange={(e) => setRemarkInput(e.target.value)}
+                        style={{ width: '100%', minHeight: '60px', padding: '8px', borderRadius: '4px', border: '1px solid var(--accent)', background: 'var(--surface)', color: 'var(--text)', fontSize: '13px', resize: 'vertical' }}
+                        placeholder="Add your note here..."
+                      />
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+                        <button onClick={() => setEditingRemark(false)} style={{ background: 'none', border: '1px solid var(--border)', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', cursor: 'pointer', color: 'var(--text)' }}>Cancel</button>
+                        <button onClick={() => { 
+                          if (onRemarkChange && targetKey) onRemarkChange(field ? "field" : "table", targetKey, remarkInput);
+                          setEditingRemark(false);
+                        }} style={{ background: 'var(--accent)', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', cursor: 'pointer', color: 'white' }}>Save</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p>{currentRemark || (field ? field.note : table.note) || "No note yet."}</p>
+                  )}
+                </div>
+
+                {/* Table View: Field Management Section */}
+                {!field && (
+                  <div className="table-fields-manager">
+                    <div className="table-fields-header">
+                      <div className="table-fields-header-left">
+                        <span className="details-subtitle" style={{ margin: 0 }}>FIELDS</span>
+                        <span className="fields-count-badge">{table.fields.length}</span>
+                      </div>
+                      {!isAddingField && !editingFieldItem && !deletingFieldItem && onAddField && (
+                        <button
+                          type="button"
+                          className="add-field-trigger-btn"
+                          onClick={() => {
+                            setIsAddingField(true);
+                            setEditingFieldItem(null);
+                            setDeletingFieldItem(null);
+                          }}
+                          title="Add new field to this table"
+                        >
+                          <Plus size={12} />
+                          <span>Add field</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {isAddingField && onAddField && (
+                      <div className="details-form-container">
+                        <FieldEditorForm
+                          tableName={table.name}
+                          existingFieldNames={table.fields.map((f) => f.name)}
+                          onSave={(newField) => {
+                            onAddField(table.id, newField);
+                            setIsAddingField(false);
+                          }}
+                          onCancel={() => setIsAddingField(false)}
+                        />
+                      </div>
+                    )}
+
+                    {editingFieldItem && onUpdateField && (
+                      <div className="details-form-container">
+                        <FieldEditorForm
+                          tableName={table.name}
+                          initialField={editingFieldItem}
+                          existingFieldNames={table.fields.map((f) => f.name)}
+                          onSave={(updatedField) => {
+                            onUpdateField(table.id, editingFieldItem.name, updatedField);
+                            setEditingFieldItem(null);
+                          }}
+                          onCancel={() => setEditingFieldItem(null)}
+                        />
+                      </div>
+                    )}
+
+                    {deletingFieldItem && onDeleteField && (
+                      <div className="field-delete-confirm">
+                        <div className="delete-confirm-text">
+                          <AlertTriangle size={15} className="delete-alert-icon" />
+                          <span>
+                            Delete field <strong>{deletingFieldItem.name}</strong> from <strong>{table.name}</strong>? Foreign keys referencing this field will also be removed.
+                          </span>
+                        </div>
+                        <div className="delete-confirm-actions">
+                          <button
+                            type="button"
+                            className="button secondary small"
+                            onClick={() => setDeletingFieldItem(null)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="button danger small"
+                            onClick={() => {
+                              onDeleteField(table.id, deletingFieldItem.name);
+                              setDeletingFieldItem(null);
+                            }}
+                          >
+                            <Trash2 size={12} />
+                            <span>Delete Field</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {!isAddingField && !editingFieldItem && !deletingFieldItem && (
+                      <div className="table-fields-list">
+                        {table.fields.map((f) => {
+                          const fFks = getFieldForeignKeys(schema, table.id, f.name);
+                          const isFk = fFks.length > 0;
+                          return (
+                            <div
+                              key={f.name}
+                              className="table-field-row"
+                              onClick={() => onInspect(table.id, f.name)}
+                              title={isFk ? `Inspect ${f.name} (Foreign key referencing ${fFks.map((k) => `${k.targetTableName}.${k.targetFieldName}`).join(", ")})` : `Inspect ${f.name} (${f.type})`}
+                            >
+                              <div className="table-field-main">
+                                <span className={`field-icon ${f.primaryKey ? "primary-key" : isFk ? "foreign-key" : ""}`}>
+                                  {f.primaryKey ? <KeyRound size={11} /> : isFk ? <Link2 size={11} /> : <span className="field-dot" />}
+                                </span>
+                                <code>{f.name}</code>
+                                {f.notNull && <span className="field-req-dot" title="Required">*</span>}
+                                <span className="field-type-pill">{f.type}</span>
+                              </div>
+                            <div
+                              className="table-field-actions"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {onUpdateField && (
+                                <button
+                                  type="button"
+                                  className="table-field-action-btn"
+                                  onClick={() => setEditingFieldItem(f)}
+                                  title={`Edit ${f.name}`}
+                                  aria-label={`Edit ${f.name}`}
+                                >
+                                  <Pencil size={11} />
+                                </button>
+                              )}
+                              {onDeleteField && (
+                                <button
+                                  type="button"
+                                  className="table-field-action-btn delete-btn"
+                                  onClick={() => setDeletingFieldItem(f)}
+                                  title={`Delete ${f.name}`}
+                                  aria-label={`Delete ${f.name}`}
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {field && (
+                  <button className="text-button" onClick={() => onInspect(table.id)}>
+                    View {table.name} table details <ArrowUpRight size={13} />
+                  </button>
+                )}
+              </>
             )}
 
             {schema.relations.filter((item) =>
@@ -261,7 +572,7 @@ export function DetailsCard(props: DetailsCardProps) {
                 endpoint.tableId === table.id && (!field || endpoint.fieldNames.includes(field.name))
               )
             ).map((item) => (
-              <RelationDestinations key={item.id} relation={item} schema={schema} onNavigate={onNavigate} />
+              <RelationDestinations key={item.id} relation={item} schema={schema} onNavigate={onNavigate} currentTableId={table.id} />
             ))}
           </>
         )}
@@ -274,13 +585,33 @@ export function DetailsCard(props: DetailsCardProps) {
           const sourceCard = resolveCardinalityType(relation.source.cardinality, sourceField?.notNull);
           const targetCard = resolveCardinalityType(relation.target.cardinality, targetField?.notNull);
 
+          let displaySource = { table: sourceTable, field: sourceField, card: sourceCard, endpoint: relation.source };
+          let displayTarget = { table: targetTable, field: targetField, card: targetCard, endpoint: relation.target };
+
+          // Swap display order so Parent (One) is always on the left, Child (Many) is on the right
+          if (sourceCard.startsWith("many") && targetCard.startsWith("one")) {
+            const temp = displaySource;
+            displaySource = displayTarget;
+            displayTarget = temp;
+          }
+
           return (
             <>
-              <h2>{relation.name}</h2>
+              <div className="relation-header-tags">
+                <div className="relation-endpoint-badge">
+                  <span className="relation-table-tag">{displaySource.table ? displayTableName(displaySource.table) : displaySource.endpoint.tableId}</span>
+                  <span className="relation-field-name">{displaySource.endpoint.fieldNames.join(", ")}</span>
+                </div>
+                <span className="relation-flow-arrow">→</span>
+                <div className="relation-endpoint-badge">
+                  <span className="relation-table-tag">{displayTarget.table ? displayTableName(displayTarget.table) : displayTarget.endpoint.tableId}</span>
+                  <span className="relation-field-name">{displayTarget.endpoint.fieldNames.join(", ")}</span>
+                </div>
+              </div>
               <div className="detail-meta">
-                <span>{cardinalityLabel(sourceCard)}</span>
+                <span>{cardinalityLabel(displaySource.card)}</span>
                 <span>→</span>
-                <span>{cardinalityLabel(targetCard)}</span>
+                <span>{cardinalityLabel(displayTarget.card)}</span>
               </div>
               <RelationDestinations relation={relation} schema={schema} onNavigate={onNavigate} />
             </>
@@ -291,14 +622,38 @@ export function DetailsCard(props: DetailsCardProps) {
   );
 }
 
-function RelationDestinations({ relation, schema, onNavigate }: { relation: SchemaRelation; schema: DiagramSchema; onNavigate: (id: string) => void }) {
+function RelationDestinations({
+  relation,
+  schema,
+  onNavigate,
+  currentTableId
+}: {
+  relation: SchemaRelation;
+  schema: DiagramSchema;
+  onNavigate: (id: string, fieldName?: string) => void;
+  currentTableId?: string;
+}) {
+  const otherEndpoint = currentTableId
+    ? (relation.source.tableId === currentTableId ? relation.target : relation.source)
+    : relation.target;
+  const otherTable = schema.tables.find((item) => item.id === otherEndpoint.tableId);
+  const otherTableName = otherTable ? otherTable.name : (otherEndpoint.tableId.split("::")[1] || otherEndpoint.tableId);
+
   return (
     <div className="relation-destinations">
-      <span className="details-subtitle">CONNECTED TABLES</span>
+      <span className="details-subtitle">
+        Connected: <code>{otherTableName}</code>
+      </span>
       {[relation.source, relation.target].map((endpoint, index) => {
         const table = schema.tables.find((item) => item.id === endpoint.tableId);
+        const primaryField = endpoint.fieldNames[0];
         return (
-          <button key={index} onClick={() => onNavigate(endpoint.tableId)} aria-label={`Jump to ${table?.name}`} title={`Jump to ${table?.name}`}>
+          <button
+            key={index}
+            onClick={() => onNavigate(endpoint.tableId, primaryField)}
+            aria-label={`Jump to ${table?.name || endpoint.tableId}.${primaryField || ""}`}
+            title={`Jump to ${table?.name || endpoint.tableId}.${primaryField || ""}`}
+          >
             {index === 0 ? <ArrowDownLeft size={14} /> : <ArrowUpRight size={14} />}
             <span>
               <strong>{table ? displayTableName(table) : endpoint.tableId}</strong>

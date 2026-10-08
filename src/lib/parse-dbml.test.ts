@@ -74,13 +74,17 @@ test("empty source is valid and syntax errors expose a useful location", () => {
 });
 
 test("workspace restoration validates values and retains invalid drafts separately", () => {
-  const saved = decodeWorkspace(JSON.stringify({ version: 1, name: "draft.dbml", source: "invalid draft", appliedSource: SAMPLE_SOURCE, positions: { valid: { x: 42, y: 12 }, broken: { x: "oops", y: 1 } }, settings: { jumpZoom: 999, visibilityZoom: -5, showNotes: false } }));
+  const saved = decodeWorkspace(JSON.stringify({ version: 1, name: "draft.dbml", source: "invalid draft", appliedSource: SAMPLE_SOURCE, positions: { valid: { x: 42, y: 12 }, broken: { x: "oops", y: 1 } }, settings: { jumpZoom: 999, visibilityZoom: -5, showNotes: false, showDetails: false, tableDisplayMode: "keys", hideUnlinked: true, pinnedTables: { "public::users": true } } }));
   assert.equal(saved.source, "invalid draft");
   assert.equal(saved.appliedSource, SAMPLE_SOURCE);
   assert.equal(saved.settings.jumpZoom, 200);
   assert.equal(saved.settings.visibilityZoom, 15);
   assert.equal(saved.settings.showNotes, false);
   assert.equal(saved.settings.showMinimap, true);
+  assert.equal(saved.settings.showDetails, false);
+  assert.equal(saved.settings.tableDisplayMode, "keys");
+  assert.equal(saved.settings.hideUnlinked, true);
+  assert.deepEqual(saved.settings.pinnedTables, { "public::users": true });
   assert.deepEqual(saved.positions, { valid: { x: 42, y: 12 } });
 });
 
@@ -98,3 +102,71 @@ test("updateTableHeaderColor replaces or adds headercolor in DBML source", () =>
   const res3 = updateTableHeaderColor(s3, "users", "#112233");
   assert.match(res3, /\[note: 'auth', headercolor: #112233\]/);
 });
+
+test("getFieldForeignKeys accurately identifies foreign keys and referenced targets", () => {
+  const { getFieldForeignKeys, isFieldForeignKey } = require("./schema");
+  const schema = parseDbml(SAMPLE_SOURCE);
+
+  const orders = schema.tables.find((t) => t.name === "orders")!;
+  const customers = schema.tables.find((t) => t.name === "customers")!;
+
+  // orders.customer_id is a foreign key referencing customers.id
+  const customerIdFks = getFieldForeignKeys(schema, orders.id, "customer_id");
+  assert.equal(customerIdFks.length, 1);
+  assert.equal(customerIdFks[0].targetTableId, customers.id);
+  assert.equal(customerIdFks[0].targetFieldName, "id");
+  assert.equal(isFieldForeignKey(schema, orders.id, "customer_id"), true);
+
+  // customers.id is a primary key, NOT a foreign key
+  const customersIdFks = getFieldForeignKeys(schema, customers.id, "id");
+  assert.equal(customersIdFks.length, 0);
+  assert.equal(isFieldForeignKey(schema, customers.id, "id"), false);
+
+  // 1-to-1 relationship resolution
+  const oneToOneSchema = parseDbml(`
+Table users {
+  id int [pk]
+}
+Table profiles {
+  user_id int [unique, ref: - users.id]
+}
+`);
+  const profiles = oneToOneSchema.tables.find((t) => t.name === "profiles")!;
+  const users = oneToOneSchema.tables.find((t) => t.name === "users")!;
+
+  const profileUserIdFks = getFieldForeignKeys(oneToOneSchema, profiles.id, "user_id");
+  assert.equal(profileUserIdFks.length, 1);
+  assert.equal(profileUserIdFks[0].targetTableId, users.id);
+  assert.equal(profileUserIdFks[0].targetFieldName, "id");
+
+  const usersIdFks = getFieldForeignKeys(oneToOneSchema, users.id, "id");
+  assert.equal(usersIdFks.length, 0);
+});
+
+test("getLinkedTableIds and tableDisplayMode work properly", () => {
+  const { getLinkedTableIds, tableHeight } = require("./schema");
+  const schema = parseDbml(`
+Table orders {
+  id uuid [pk]
+  customer_id uuid [ref: > customers.id]
+  note text
+}
+Table customers {
+  id uuid [pk]
+}
+Table standalone {
+  id int
+}
+`);
+  const linked = getLinkedTableIds(schema.relations);
+  assert.equal(linked.size, 2);
+  assert.ok(linked.has(schema.tables.find(t => t.name === "orders")!.id));
+  assert.ok(linked.has(schema.tables.find(t => t.name === "customers")!.id));
+  assert.ok(!linked.has(schema.tables.find(t => t.name === "standalone")!.id));
+
+  const orders = schema.tables.find(t => t.name === "orders")!;
+  assert.equal(tableHeight(orders, true, "headers"), 62);
+  assert.ok(tableHeight(orders, true, "keys", ["customer_id"]) < tableHeight(orders, true, "all"));
+});
+
+
