@@ -313,7 +313,7 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
         </>
       )}
     </g>
-    <EdgeToolbar edgeId={id} x={anchor?.x ?? (selfLink ? loopX : centerX)} y={anchor?.y ?? centerY} isVisible={visible}>
+    <EdgeToolbar edgeId={id} x={anchor?.x ?? (selfLink ? loopX : centerX)} y={anchor?.y ?? centerY} isVisible={visible} style={{ zIndex: 10000 }}>
       <div className="edge-navigation nodrag nopan" onMouseEnter={enter} onMouseLeave={leave} onFocus={enter} onBlur={leave} aria-label="Jump along relationship">
         <button
           type="button"

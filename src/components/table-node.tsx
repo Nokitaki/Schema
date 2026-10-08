@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState, useRef, useCallback } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { KeyRound, Link2, MessageSquareText, Table2, Pin, PinOff, Plus } from "lucide-react";
 import { handleId, headerTextColor, getTableVisibleFields, type SchemaTable, type TableDisplayMode } from "@/lib/schema";
@@ -43,10 +43,47 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
     [table, displayMode, foreignKeyFieldNames, connectedFields]
   );
 
+  const [showAddField, setShowAddField] = useState(false);
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleMouseEnterLast = useCallback(() => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+    setShowAddField(true);
+  }, []);
+
+  const handleMouseEnterEarlier = useCallback(() => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+    setShowAddField(false);
+  }, []);
+
+  const handleMouseLeaveCard = useCallback(() => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+    }
+    leaveTimerRef.current = setTimeout(() => {
+      setShowAddField(false);
+    }, 350);
+  }, []);
+
+  const handleMouseEnterAddFieldZone = useCallback(() => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+    setShowAddField(true);
+  }, []);
+
   return (
     <article
       className={`table-card ${selected ? "is-selected" : ""} ${isPinned ? "is-pinned" : ""} ${isHeadersOnly ? "headers-only" : ""}`}
       aria-label={`${table.name} table`}
+      onMouseLeave={handleMouseLeaveCard}
     >
       <header className="table-card-header" style={{ background: table.color, color: headerTextColor(table.color) }}>
         <div className="table-header-row">
@@ -108,17 +145,19 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
               <span>No key fields</span>
             </div>
           )}
-          {visibleFields.map((field) => {
+          {visibleFields.map((field, index) => {
             const connected = connectedFields.includes(field.name);
             const isFk = foreignKeyFieldNames.includes(field.name);
             const isDirectlySelected = selected && selectedField === field.name;
             const isLinkedHighlighted = !isDirectlySelected && highlightedFieldNames.includes(field.name);
             const isHighlighted = isDirectlySelected || isLinkedHighlighted;
+            const isLastField = index === visibleFields.length - 1;
 
             return (
               <div
-                className={`field-row ${isHighlighted ? "is-field-highlighted" : ""} ${isLinkedHighlighted ? "is-linked-row" : ""}`}
+                className={`field-row ${isHighlighted ? "is-field-highlighted" : ""} ${isLinkedHighlighted ? "is-linked-row" : ""} ${isLastField ? "is-last-field" : ""}`}
                 key={field.name}
+                onMouseEnter={isLastField ? handleMouseEnterLast : handleMouseEnterEarlier}
               >
                 <Handle
                   type="source"
@@ -163,18 +202,27 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
             );
           })}
           {onStartAddField && !isKeysOnly && (
-            <button
-              className="table-add-field-action nodrag"
-              onClick={(event) => {
-                event.stopPropagation();
-                onStartAddField(table.id);
-              }}
-              title={`Add field to ${table.name}`}
-              aria-label={`Add field to ${table.name}`}
+            <div
+              className={`table-add-field-zone nodrag ${showAddField || visibleFields.length === 0 ? "is-expanded" : ""} ${visibleFields.length === 0 ? "is-empty-table" : ""}`}
+              onMouseEnter={handleMouseEnterAddFieldZone}
             >
-              <Plus size={12} />
-              <span>Add field</span>
-            </button>
+              <div className="table-add-field-zone-inner">
+                <button
+                  type="button"
+                  className="table-add-field-action"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setShowAddField(false);
+                    onStartAddField(table.id);
+                  }}
+                  title={`Add new field to ${table.name}`}
+                  aria-label={`Add new field to ${table.name}`}
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  <span>Add new field</span>
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -182,6 +230,7 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
       {showNotes && !isHeadersOnly && table.note && (
         <button
           className="table-note nodrag"
+          onMouseEnter={handleMouseEnterEarlier}
           onClick={(event) => {
             event.stopPropagation();
             onInspect(table.id);

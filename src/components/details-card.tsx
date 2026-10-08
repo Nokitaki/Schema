@@ -767,8 +767,11 @@ export function DetailsCard(props: DetailsCardProps) {
                   onClick={() => onNavigate(displaySource.endpoint.tableId, displaySource.endpoint.fieldNames[0])}
                   title={`Jump to ${displaySource.table ? displayTableName(displaySource.table) : displaySource.endpoint.tableId}.${displaySource.endpoint.fieldNames[0] || ""}`}
                 >
-                  <span className="relation-table-tag">{displaySource.table ? displayTableName(displaySource.table) : displaySource.endpoint.tableId}</span>
-                  <span className="relation-field-name">{displaySource.endpoint.fieldNames.join(", ")}</span>
+                  <code className="relation-table-code">{displaySource.table ? displayTableName(displaySource.table) : displaySource.endpoint.tableId}</code>
+                  <span className="relation-field-name">
+                    <span className="relation-field-dot" />
+                    {displaySource.endpoint.fieldNames.join(", ")}
+                  </span>
                 </button>
                 <span className="relation-flow-arrow" aria-hidden="true">→</span>
                 <button
@@ -777,8 +780,11 @@ export function DetailsCard(props: DetailsCardProps) {
                   onClick={() => onNavigate(displayTarget.endpoint.tableId, displayTarget.endpoint.fieldNames[0])}
                   title={`Jump to ${displayTarget.table ? displayTableName(displayTarget.table) : displayTarget.endpoint.tableId}.${displayTarget.endpoint.fieldNames[0] || ""}`}
                 >
-                  <span className="relation-table-tag">{displayTarget.table ? displayTableName(displayTarget.table) : displayTarget.endpoint.tableId}</span>
-                  <span className="relation-field-name">{displayTarget.endpoint.fieldNames.join(", ")}</span>
+                  <code className="relation-table-code">{displayTarget.table ? displayTableName(displayTarget.table) : displayTarget.endpoint.tableId}</code>
+                  <span className="relation-field-name">
+                    <span className="relation-field-dot" />
+                    {displayTarget.endpoint.fieldNames.join(", ")}
+                  </span>
                 </button>
               </div>
               <div className="detail-meta">
