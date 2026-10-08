@@ -15,7 +15,7 @@ import { SchemaSearch } from "./schema-search";
 import { layoutSchema } from "@/lib/layout";
 import { SAMPLE_NAME, SAMPLE_SOURCE } from "@/lib/sample";
 import { decodeWorkspace, INITIAL_WORKSPACE, STORAGE_KEY, type SavedWorkspace } from "@/lib/storage";
-import { MAX_SOURCE_BYTES, TABLE_WIDTH, tableHeight, getLinkedTableIds, type DiagramSchema, type ParseError, type ParseResult, type Positions, type ViewerSettings, type TableDisplayMode } from "@/lib/schema";
+import { MAX_SOURCE_BYTES, TABLE_WIDTH, tableHeight, getLinkedTableIds, getTableVisibleFields, type DiagramSchema, type ParseError, type ParseResult, type Positions, type ViewerSettings, type TableDisplayMode } from "@/lib/schema";
 import { updateTableHeaderColor } from "@/lib/parse-dbml";
 import { addFieldToTable, updateFieldInTable, deleteFieldFromTable, type FieldInput } from "@/lib/dbml-fields";
 
@@ -179,8 +179,18 @@ export function Workspace() {
     setSelectedTable(tableId); setSelectedField(fieldName ?? null); setSelectedRelation(null);
   }, []);
   const navigate = useCallback((tableId: string, fieldName?: string) => {
-    const node = diagram.current?.getNode(tableId);
-    if (!node) return;
+    let node = diagram.current?.getNode(tableId);
+    if (!node) {
+      if (latestDocument.current.settings.hideUnlinked) {
+        setDocument((current) => ({
+          ...current,
+          settings: { ...current.settings, hideUnlinked: false },
+        }));
+        setTimeout(() => navigate(tableId, fieldName), 50);
+        return;
+      }
+      return;
+    }
     setSelectedTable(tableId);
     setSelectedField(fieldName ?? null);
     setSelectedRelation(null);
@@ -188,15 +198,38 @@ export function Workspace() {
     if (latestDocument.current.settings.showDetails !== false) {
       setShowDetails(true);
     }
-    const height = node.measured?.height ?? tableHeight(node.data.table, latestDocument.current.settings.showNotes);
-    let targetY = node.position.y + height / 2;
-    if (fieldName) {
-      const fieldIndex = node.data.table.fields.findIndex((f) => f.name === fieldName);
-      if (fieldIndex >= 0) {
-        targetY = node.position.y + 67 + fieldIndex * 32 + 16;
+
+    const zoom = latestDocument.current.settings.jumpZoom / 100;
+    const canvasContainer = window.document.querySelector(".diagram-canvas") as HTMLElement | null;
+    const containerHeight = canvasContainer?.clientHeight || window.innerHeight || 800;
+    const headerScreenTop = 80;
+
+    const displayMode: TableDisplayMode = latestDocument.current.settings.tableDisplayMode ?? node.data.displayMode ?? "all";
+    const foreignKeys = node.data.foreignKeyFieldNames ?? [];
+    const connectedFields = node.data.connectedFields ?? [];
+    const visibleFields = getTableVisibleFields(node.data.table, displayMode, foreignKeys, connectedFields);
+
+    let targetY: number;
+
+    if (fieldName && displayMode !== "headers") {
+      const visibleIndex = visibleFields.findIndex((f) => f.name === fieldName);
+      if (visibleIndex >= 0) {
+        // Field is visible in current mode: center viewport on this field row
+        targetY = node.position.y + 67 + visibleIndex * 32 + 16;
+      } else {
+        // Field is hidden in current mode (e.g. non-key in keys-only mode): focus on table header view
+        targetY = node.position.y + (containerHeight / 2 - headerScreenTop) / zoom;
       }
+    } else {
+      // Table jump (or headers-only mode): start with the table header view at the top of the canvas
+      targetY = node.position.y + (containerHeight / 2 - headerScreenTop) / zoom;
     }
-    void diagram.current?.setCenter(node.position.x + TABLE_WIDTH / 2, targetY, { zoom: latestDocument.current.settings.jumpZoom / 100, duration: motionDuration() });
+
+    void diagram.current?.setCenter(
+      node.position.x + TABLE_WIDTH / 2,
+      targetY,
+      { zoom, duration: motionDuration() }
+    );
     setStatus(`Centered ${node.data.table.name}${fieldName ? ` (${fieldName})` : ""} at ${latestDocument.current.settings.jumpZoom}% zoom.`);
   }, []);
   const selectRelation = useCallback((id: string) => { setSelectedRelation(id); setSelectedTable(null); setSelectedField(null); }, []);
@@ -573,7 +606,14 @@ export function Workspace() {
 
   return <div className="workspace" onDragEnter={(event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); dragDepth.current++; setDraggingFile(true); }} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDragLeave={(event) => { event.preventDefault(); dragDepth.current--; if (dragDepth.current <= 0) setDraggingFile(false); }} onDrop={(event) => { event.preventDefault(); dragDepth.current = 0; setDraggingFile(false); void importFile(event.dataTransfer.files[0]); }}>
     <a className="skip-link" href="#diagram-workspace">Skip to diagram</a>
-    <TopNav currentDocumentName={document.name.replace(/\.dbml$/i, "")} onSchemaSelect={loadSchemaById} storageWarning={storageWarning} onHomeClick={() => { fetchSchemas(); setDashboardTab("schemas"); setViewMode("dashboard"); }} onPullRequestsClick={() => { fetchSchemas(); setDashboardTab("prs"); setViewMode("dashboard"); }} viewMode={viewMode} />
+    <TopNav
+      currentDocumentName={document.name.replace(/\.dbml$/i, "")}
+      onSchemaSelect={loadSchemaById}
+      storageWarning={storageWarning}
+      onHomeClick={() => { fetchSchemas(); setDashboardTab("schemas"); setViewMode("dashboard"); }}
+      onPullRequestsClick={() => { fetchSchemas(); setDashboardTab("prs"); setViewMode("dashboard"); }}
+      viewMode={viewMode}
+    />
 
     {viewMode === "dashboard" ? (
       <Dashboard schemas={availableSchemas} onSelectSchema={loadSchemaById} onSchemaForked={fetchSchemas} currentUser={currentUser} initialTab={dashboardTab} />
@@ -764,6 +804,15 @@ export function Workspace() {
                   <Code2 size={16} />
                   <span className="toolbar-button-label">DBML editor</span>
                   {dirty && <i className="unsaved-dot" />}
+                </button>
+                <button
+                  className="button small ghost"
+                  onClick={() => settingsDialog.current?.showModal()}
+                  title="Viewer settings"
+                  aria-label="Viewer settings"
+                >
+                  <SlidersHorizontal size={15} />
+                  <span className="toolbar-button-label">Settings</span>
                 </button>
               </div>
             </div>

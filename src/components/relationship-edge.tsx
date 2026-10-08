@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { BaseEdge, EdgeToolbar, getSmoothStepPath, useReactFlow, useViewport, type Edge, type EdgeProps } from "@xyflow/react";
 import { Play } from "lucide-react";
 import type { CardinalityType, RelationshipNotation, SchemaRelation } from "@/lib/schema";
@@ -10,6 +10,8 @@ export type RelationshipData = {
   relation: SchemaRelation;
   sourceName: string;
   targetName: string;
+  sourceFieldName?: string;
+  targetFieldName?: string;
   sourceColor?: string;
   targetColor?: string;
   sourceCardinalityType: CardinalityType;
@@ -17,7 +19,7 @@ export type RelationshipData = {
   relationshipNotation?: RelationshipNotation;
   visibilityZoom: number;
   jumpZoom: number;
-  onNavigate: (tableId: string) => void;
+  onNavigate: (tableId: string, fieldName?: string) => void;
   onJumpZoomChange?: (zoom: number) => void;
 };
 export type RelationshipFlowEdge = Edge<RelationshipData, "relationship">;
@@ -91,6 +93,10 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
   const { screenToFlowPosition } = useReactFlow();
   const [hovered, setHovered] = useState(false);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [predictedTarget, setPredictedTarget] = useState<"source" | "target">("target");
+  const [displayAngle, setDisplayAngle] = useState<number>(0);
+  const [isHoverCardOpen, setIsHoverCardOpen] = useState(false);
+  const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (leaveTimer.current) clearTimeout(leaveTimer.current); }, []);
   if (!data) return null;
@@ -101,8 +107,144 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
   const path = selfLink
     ? `M ${sourceX} ${sourceY} C ${loopX} ${sourceY - 32}, ${loopX} ${targetY + 32}, ${targetX} ${targetY}`
     : normalPath;
-  const enter = () => { if (leaveTimer.current) clearTimeout(leaveTimer.current); setHovered(true); };
-  const leave = () => { leaveTimer.current = setTimeout(() => setHovered(false), 200); };
+
+  const applyAngle = (targetAngle: number) => {
+    setDisplayAngle((curr) => {
+      let diff = (targetAngle - curr) % 360;
+      if (diff > 180) diff -= 360;
+      if (diff < -180) diff += 360;
+      return curr + diff;
+    });
+  };
+
+  const getLineType = useCallback((): "horizontal" | "vertical" | "mixed" => {
+    const isHorizontal = Math.abs(sourceY - targetY) < 24;
+    const isVertical = Math.abs(sourceX - targetX) < 24;
+    if (isHorizontal) return "horizontal";
+    if (isVertical) return "vertical";
+    return "mixed";
+  }, [sourceX, sourceY, targetX, targetY]);
+
+  const getSegmentAngle = useCallback((dest: "source" | "target", pos?: { x: number; y: number } | null): number => {
+    const lineType = getLineType();
+
+    if (lineType === "vertical") {
+      const vy = dest === "target" ? targetY - sourceY : sourceY - targetY;
+      return vy >= 0 ? 90 : -90;
+    }
+
+    if (lineType === "horizontal") {
+      const vx = dest === "target" ? targetX - sourceX : sourceX - targetX;
+      return vx >= 0 ? 0 : 180;
+    }
+
+    // Mixed line: determine segment based on cursor position
+    const currentPos = pos || anchor || { x: (sourceX + targetX) / 2, y: (sourceY + targetY) / 2 };
+    const midX = (sourceX + targetX) / 2;
+
+    const distToVerticalTrunk = Math.abs(currentPos.x - midX);
+    const distToSourceArm = Math.abs(currentPos.y - sourceY);
+    const distToTargetArm = Math.abs(currentPos.y - targetY);
+    const minDistToArm = Math.min(distToSourceArm, distToTargetArm);
+
+    // If cursor is on the vertical middle trunk
+    if (distToVerticalTrunk < minDistToArm) {
+      const vy = dest === "target" ? targetY - sourceY : sourceY - targetY;
+      return vy >= 0 ? 90 : -90;
+    }
+
+    // Cursor is on a horizontal arm
+    if (distToSourceArm <= distToTargetArm) {
+      // Near source table
+      const vx = dest === "target" ? midX - sourceX : sourceX - midX;
+      return vx >= 0 ? 0 : 180;
+    } else {
+      // Near target table
+      const vx = dest === "target" ? targetX - midX : midX - targetX;
+      return vx >= 0 ? 0 : 180;
+    }
+  }, [getLineType, sourceX, sourceY, targetX, targetY, anchor]);
+
+  const updateAngle = useCallback((dest: "source" | "target", pos?: { x: number; y: number } | null) => {
+    const targetAngle = getSegmentAngle(dest, pos);
+    applyAngle(targetAngle);
+  }, [getSegmentAngle]);
+
+  useEffect(() => {
+    updateAngle(predictedTarget, anchor);
+  }, [sourceX, sourceY, targetX, targetY, predictedTarget, anchor, updateAngle]);
+
+  const enter = () => {
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    setHovered(true);
+  };
+  const leave = () => {
+    leaveTimer.current = setTimeout(() => {
+      setHovered(false);
+      lastMouseRef.current = null;
+      setIsHoverCardOpen(false);
+    }, 200);
+  };
+
+  const handleMouseEnter = (event: React.MouseEvent) => {
+    enter();
+    const flowPos = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    setAnchor(flowPos);
+    lastMouseRef.current = { x: event.clientX, y: event.clientY };
+
+    // Line division: split along distance to endpoints
+    const distSource = Math.hypot(flowPos.x - sourceX, flowPos.y - sourceY);
+    const distTarget = Math.hypot(flowPos.x - targetX, flowPos.y - targetY);
+    const initial: "source" | "target" = distSource <= distTarget ? "target" : "source";
+    setPredictedTarget(initial);
+    updateAngle(initial, flowPos);
+  };
+
+  const handleMouseMove = (event: React.MouseEvent) => {
+    enter();
+    const flowPos = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    setAnchor(flowPos);
+
+    if (lastMouseRef.current) {
+      const dx = event.clientX - lastMouseRef.current.x;
+      const dy = event.clientY - lastMouseRef.current.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist >= 2) {
+        let nextTarget = predictedTarget;
+        let moveAngle: number | null = null;
+
+        if (Math.abs(dy) > Math.abs(dx)) {
+          // Vertical motion dominates
+          moveAngle = dy > 0 ? 90 : -90;
+          nextTarget = dy > 0
+            ? (targetY >= sourceY ? "target" : "source")
+            : (targetY <= sourceY ? "target" : "source");
+        } else {
+          // Horizontal motion dominates
+          moveAngle = dx > 0 ? 0 : 180;
+          nextTarget = dx > 0
+            ? (targetX >= sourceX ? "target" : "source")
+            : (targetX <= sourceX ? "target" : "source");
+        }
+
+        if (nextTarget !== predictedTarget) {
+          setPredictedTarget(nextTarget);
+        }
+
+        if (moveAngle !== null) {
+          applyAngle(moveAngle);
+        } else {
+          updateAngle(nextTarget, flowPos);
+        }
+
+        lastMouseRef.current = { x: event.clientX, y: event.clientY };
+      }
+    } else {
+      lastMouseRef.current = { x: event.clientX, y: event.clientY };
+    }
+  };
+
   const visible = (hovered || selected) && zoom * 100 + 0.5 >= data.visibilityZoom;
   const active = hovered || selected;
 
@@ -118,14 +260,21 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
   const targetMarkerColor = active ? targetColor : (data.relation.color ?? "#92a99f");
   const useCrowsFoot = data.relationshipNotation !== "numeric";
 
-  // Dynamically position table buttons based on their actual physical positions on the canvas
-  const sourceIsLeft = sourceX <= targetX;
-  const leftTable = sourceIsLeft
-    ? { id: props.source, name: data.sourceName, color: sourceColor }
-    : { id: props.target, name: data.targetName, color: targetColor };
-  const rightTable = sourceIsLeft
-    ? { id: props.target, name: data.targetName, color: targetColor }
-    : { id: props.source, name: data.sourceName, color: sourceColor };
+  const destTable = predictedTarget === "source"
+    ? { id: props.source, name: data.sourceName, color: sourceColor, fieldName: data.sourceFieldName }
+    : { id: props.target, name: data.targetName, color: targetColor, fieldName: data.targetFieldName };
+  const destColor = destTable.color || "#24745d";
+
+  const getDirectionInfo = (angle: number) => {
+    const norm = ((Math.round(angle) % 360) + 360) % 360;
+    if (norm === 90) return { label: "Down", arrow: "↓" };
+    if (norm === 270) return { label: "Up", arrow: "↑" };
+    if (norm === 180) return { label: "Left", arrow: "←" };
+    return { label: "Right", arrow: "→" };
+  };
+
+  const dirInfo = getDirectionInfo(displayAngle);
+  const isNearTop = (anchor?.y ?? centerY) < 70;
 
   return <>
     <defs>
@@ -138,8 +287,8 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
     </defs>
     <g
       style={{ cursor: "pointer" }}
-      onMouseEnter={(event) => { setAnchor(screenToFlowPosition({ x: event.clientX, y: event.clientY })); enter(); }}
-      onMouseMove={(event) => { setAnchor(screenToFlowPosition({ x: event.clientX, y: event.clientY })); enter(); }}
+      onMouseEnter={handleMouseEnter}
+      onMouseMove={handleMouseMove}
       onMouseLeave={leave}
     >
       <BaseEdge
@@ -166,30 +315,52 @@ export const RelationshipEdge = memo(function RelationshipEdge(props: EdgeProps<
     </g>
     <EdgeToolbar edgeId={id} x={anchor?.x ?? (selfLink ? loopX : centerX)} y={anchor?.y ?? centerY} isVisible={visible}>
       <div className="edge-navigation nodrag nopan" onMouseEnter={enter} onMouseLeave={leave} onFocus={enter} onBlur={leave} aria-label="Jump along relationship">
-        <button title={`Jump to ${leftTable.name} (${data.jumpZoom}% zoom)`} aria-label={`Jump to ${leftTable.name} at ${data.jumpZoom}% zoom`} onClick={(event) => { event.stopPropagation(); data.onNavigate(leftTable.id); }}><Play size={12} className="play-back" fill="currentColor" aria-hidden="true" /><span>{leftTable.name}</span></button>
-        <span className="edge-navigation-divider" />
-        <button title={`Jump to ${rightTable.name} (${data.jumpZoom}% zoom)`} aria-label={`Jump to ${rightTable.name} at ${data.jumpZoom}% zoom`} onClick={(event) => { event.stopPropagation(); data.onNavigate(rightTable.id); }}><span>{rightTable.name}</span><Play size={12} fill="currentColor" aria-hidden="true" /></button>
-        {data.onJumpZoomChange && (
-          <>
-            <span className="edge-navigation-divider" />
-            <div className="edge-zoom-control" title="Zoom percentage when jumping to table">
-              <label htmlFor={`edge-zoom-${id}`} className="sr-only">Jump zoom percentage</label>
-              <select
-                id={`edge-zoom-${id}`}
-                value={data.jumpZoom}
-                onChange={(e) => {
-                  e.stopPropagation();
-                  data.onJumpZoomChange?.(Number(e.target.value));
-                }}
-                className="edge-zoom-select"
-                aria-label="Set zoom percentage for jump"
-              >
-                {[25, 50, 75, 100, 125, 150, 200].map((z) => (
-                  <option key={z} value={z}>{z}%</option>
-                ))}
-              </select>
+        <button
+          type="button"
+          className="edge-play-btn"
+          aria-label={`Jump ${dirInfo.label.toLowerCase()} to ${destTable.name}${destTable.fieldName ? ` (${destTable.fieldName})` : ""}`}
+          style={{ color: destColor }}
+          onMouseEnter={() => setIsHoverCardOpen(true)}
+          onMouseLeave={() => setIsHoverCardOpen(false)}
+          onFocus={() => setIsHoverCardOpen(true)}
+          onBlur={() => setIsHoverCardOpen(false)}
+          onClick={(event) => {
+            event.stopPropagation();
+            setIsHoverCardOpen(false);
+            data.onNavigate(destTable.id, destTable.fieldName);
+          }}
+        >
+          <Play
+            size={13}
+            fill="currentColor"
+            style={{
+              transform: `rotate(${displayAngle}deg)`,
+              transition: "transform 0.16s cubic-bezier(0.4, 0, 0.2, 1)",
+            }}
+            aria-hidden="true"
+          />
+        </button>
+        {isHoverCardOpen && (
+          <div className={`edge-hover-card ${isNearTop ? "placement-bottom" : "placement-top"}`} role="tooltip">
+            <div className="edge-hover-card-header">
+              <span className="edge-hover-card-dir">
+                <span>{dirInfo.arrow}</span> Jump {dirInfo.label}
+              </span>
+              <span className="edge-hover-card-zoom">100%</span>
             </div>
-          </>
+            <div className="edge-hover-card-body">
+              <div className="edge-hover-card-table-row">
+                <span className="edge-hover-card-dot" style={{ backgroundColor: destColor }} />
+                <strong className="edge-hover-card-table-name">{destTable.name}</strong>
+              </div>
+              {destTable.fieldName && (
+                <div className="edge-hover-card-field-row">
+                  <span className="edge-hover-card-field-label">field:</span>
+                  <code className="edge-hover-card-field-name">{destTable.fieldName}</code>
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </EdgeToolbar>

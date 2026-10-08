@@ -109,22 +109,35 @@ export const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 export const TABLE_WIDTH = 284;
 export const FIELD_HEIGHT = 32;
 
+export function getTableVisibleFields(
+  table: SchemaTable,
+  displayMode: TableDisplayMode = "all",
+  foreignKeyFieldNames: string[] = [],
+  connectedFields: string[] = []
+): SchemaField[] {
+  if (displayMode === "headers") {
+    return [];
+  }
+  if (displayMode === "keys") {
+    return table.fields.filter(
+      (f) => f.primaryKey || foreignKeyFieldNames.includes(f.name) || connectedFields.includes(f.name)
+    );
+  }
+  return table.fields;
+}
+
 export function tableHeight(
   table: SchemaTable,
   showNotes = true,
   displayMode: TableDisplayMode = "all",
-  foreignKeyFieldNames?: string[]
+  foreignKeyFieldNames: string[] = [],
+  connectedFields: string[] = []
 ) {
   if (displayMode === "headers") {
     return 62;
   }
-  let fieldCount = table.fields.length;
-  if (displayMode === "keys") {
-    const keyFields = table.fields.filter(
-      (f) => f.primaryKey || foreignKeyFieldNames?.includes(f.name)
-    );
-    fieldCount = Math.max(1, keyFields.length);
-  }
+  const visible = getTableVisibleFields(table, displayMode, foreignKeyFieldNames, connectedFields);
+  const fieldCount = displayMode === "keys" ? Math.max(1, visible.length) : visible.length;
   return 62 + fieldCount * FIELD_HEIGHT + (showNotes && table.note && displayMode === "all" ? 48 : 0) + 10;
 }
 

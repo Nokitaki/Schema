@@ -1,10 +1,14 @@
 "use client";
 
 import { useCallback, useRef, useState, useEffect } from "react";
-import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, GripHorizontal, KeyRound, Link2, MessageSquareText, Palette, RotateCcw, Table2, X, Pin, PinOff, Plus, Pencil, Trash2, AlertTriangle } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, GripHorizontal, KeyRound, Link2, MessageSquareText, Palette, RotateCcw, Table2, X, Pin, PinOff, Plus, Pencil, Trash2, AlertTriangle, Maximize2, Minimize2 } from "lucide-react";
 import { cardinalityLabel, displayTableName, resolveCardinalityType, getFieldForeignKeys, type DiagramSchema, type SchemaRelation, type SchemaField } from "@/lib/schema";
 import { FieldEditorForm } from "./field-editor-form";
 import type { FieldInput } from "@/lib/dbml-fields";
+
+const DEFAULT_CARD_WIDTH = 320;
+const MIN_CARD_WIDTH = 280;
+const EXPANDED_CARD_WIDTH = 540;
 
 const PRESET_HEADER_COLORS = [
   "#b9ddd1", // Sage / Mint
@@ -71,11 +75,31 @@ export function DetailsCard(props: DetailsCardProps) {
   const [editingRemark, setEditingRemark] = useState(false);
   const [remarkInput, setRemarkInput] = useState("");
   const [isDragging, setIsDragging] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [cardWidth, setCardWidth] = useState<number>(() => {
+    if (typeof window === "undefined") return DEFAULT_CARD_WIDTH;
+    try {
+      const saved = localStorage.getItem("schema:detailsCardWidth");
+      if (saved) {
+        const val = parseInt(saved, 10);
+        if (!isNaN(val) && val >= MIN_CARD_WIDTH && val <= 1400) {
+          return val;
+        }
+      }
+    } catch {}
+    return DEFAULT_CARD_WIDTH;
+  });
   const [localIsAddingField, setLocalIsAddingField] = useState(false);
   const [editingFieldItem, setEditingFieldItem] = useState<SchemaField | null>(null);
   const [deletingFieldItem, setDeletingFieldItem] = useState<SchemaField | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("schema:detailsCardWidth", cardWidth.toString());
+    } catch {}
+  }, [cardWidth]);
 
   const isAddingField = isAddingFieldProp !== undefined ? isAddingFieldProp : localIsAddingField;
   const setIsAddingField = (val: boolean) => {
@@ -92,14 +116,127 @@ export function DetailsCard(props: DetailsCardProps) {
   const resetPosition = useCallback(() => {
     setIsResetting(true);
     onPositionChange(null);
+    setCardWidth(DEFAULT_CARD_WIDTH);
     setTimeout(() => setIsResetting(false), 240);
   }, [onPositionChange]);
+
+  const toggleExpand = useCallback(() => {
+    setCardWidth((curr) => (curr > DEFAULT_CARD_WIDTH ? DEFAULT_CARD_WIDTH : EXPANDED_CARD_WIDTH));
+  }, []);
+
+  const startResizeLeft = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    if (window.innerWidth <= 700) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const card = cardRef.current;
+    if (!card) return;
+    const container = card.parentElement;
+    if (!container) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const startWidth = card.offsetWidth;
+    const startPointerX = event.clientX;
+    const isDockedDefault = !position;
+    const currentCardLeft = cardRect.left - containerRect.left;
+    const cardRight = currentCardLeft + startWidth;
+
+    setIsResizing(true);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const deltaX = moveEvent.clientX - startPointerX;
+      const maxAllowedWidth = Math.max(MIN_CARD_WIDTH, containerRect.width - 28);
+
+      if (isDockedDefault) {
+        // Docked on right: dragging left (negative deltaX) increases width
+        const nextWidth = Math.max(MIN_CARD_WIDTH, Math.min(maxAllowedWidth, startWidth - deltaX));
+        setCardWidth(Math.round(nextWidth));
+      } else {
+        // Floating at custom (x, y): left edge moves, right edge stays anchored
+        let nextLeft = currentCardLeft + deltaX;
+        let nextWidth = cardRight - nextLeft;
+
+        if (nextWidth < MIN_CARD_WIDTH) {
+          nextWidth = MIN_CARD_WIDTH;
+          nextLeft = cardRight - MIN_CARD_WIDTH;
+        } else if (nextWidth > maxAllowedWidth) {
+          nextWidth = maxAllowedWidth;
+          nextLeft = cardRight - maxAllowedWidth;
+        }
+
+        nextLeft = Math.max(8, nextLeft);
+        nextWidth = Math.min(nextWidth, cardRight - nextLeft);
+
+        setCardWidth(Math.round(nextWidth));
+        onPositionChange({ x: Math.round(nextLeft), y: position.y });
+      }
+    };
+
+    const onPointerUp = () => {
+      setIsResizing(false);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+  }, [position, onPositionChange]);
+
+  const startResizeRight = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    if (window.innerWidth <= 700) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const card = cardRef.current;
+    if (!card) return;
+    const container = card.parentElement;
+    if (!container) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const startWidth = card.offsetWidth;
+    const startPointerX = event.clientX;
+    const isDockedDefault = !position;
+    const currentCardLeft = cardRect.left - containerRect.left;
+
+    setIsResizing(true);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const deltaX = moveEvent.clientX - startPointerX;
+
+      if (isDockedDefault) {
+        const maxAllowedWidth = Math.max(MIN_CARD_WIDTH, containerRect.width - 28);
+        const nextWidth = Math.max(MIN_CARD_WIDTH, Math.min(maxAllowedWidth, startWidth - deltaX));
+        setCardWidth(Math.round(nextWidth));
+      } else {
+        const maxAllowedWidth = Math.max(MIN_CARD_WIDTH, containerRect.width - currentCardLeft - 8);
+        const nextWidth = Math.max(MIN_CARD_WIDTH, Math.min(maxAllowedWidth, startWidth + deltaX));
+        setCardWidth(Math.round(nextWidth));
+      }
+    };
+
+    const onPointerUp = () => {
+      setIsResizing(false);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+  }, [position, onPositionChange]);
 
   const startDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     if (window.innerWidth <= 700) return;
     const target = event.target as HTMLElement;
-    if (target.closest("button")) return;
+    if (target.closest("button") || target.closest(".details-card-resize-handle")) return;
 
     const card = cardRef.current;
     if (!card) return;
@@ -122,8 +259,8 @@ export function DetailsCard(props: DetailsCardProps) {
       const dx = moveEvent.clientX - startPointerX;
       const dy = moveEvent.clientY - startPointerY;
 
-      const cardWidth = card.offsetWidth;
-      const maxX = Math.max(0, containerRect.width - cardWidth - 8);
+      const currentCardWidth = card.offsetWidth;
+      const maxX = Math.max(0, containerRect.width - currentCardWidth - 8);
       const maxY = Math.max(0, containerRect.height - 48);
 
       const nextX = Math.max(8, Math.min(maxX, currentX + dx));
@@ -157,19 +294,34 @@ export function DetailsCard(props: DetailsCardProps) {
   return (
     <aside
       ref={cardRef}
-      className={`floating-details-card nodrag nopan ${isDragging ? "is-dragging" : ""} ${isResetting ? "is-resetting" : ""}`}
-      style={
-        position
+      className={`floating-details-card nodrag nopan ${isDragging ? "is-dragging" : ""} ${isResizing ? "is-resizing" : ""} ${isResetting ? "is-resetting" : ""}`}
+      style={{
+        width: `${cardWidth}px`,
+        ...(position
           ? {
               top: `${position.y}px`,
               left: `${position.x}px`,
               right: "auto",
               bottom: "auto",
             }
-          : undefined
-      }
+          : {}),
+      }}
       aria-label="Selection details"
     >
+      <div
+        className="details-card-resize-handle left"
+        onPointerDown={startResizeLeft}
+        onDoubleClick={toggleExpand}
+        title="Drag to resize width (Double-click to expand/collapse)"
+        aria-hidden="true"
+      />
+      <div
+        className="details-card-resize-handle right"
+        onPointerDown={startResizeRight}
+        onDoubleClick={toggleExpand}
+        title="Drag to resize width (Double-click to expand/collapse)"
+        aria-hidden="true"
+      />
       <div className="details-card-header" onPointerDown={startDrag}>
         <div className="details-header-title-group">
           <GripHorizontal size={13} className="details-drag-grip" aria-hidden="true" />
@@ -179,14 +331,25 @@ export function DetailsCard(props: DetailsCardProps) {
         </div>
         <div className="details-header-actions">
           <button
+            className="icon-button details-expand-btn"
+            onClick={(event) => {
+              event.stopPropagation();
+              toggleExpand();
+            }}
+            aria-label={cardWidth > DEFAULT_CARD_WIDTH ? "Collapse to default width (320px)" : "Expand width (540px)"}
+            title={cardWidth > DEFAULT_CARD_WIDTH ? "Collapse to default width (320px)" : "Expand width (540px)"}
+          >
+            {cardWidth > DEFAULT_CARD_WIDTH ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+          </button>
+          <button
             className="icon-button details-reset-btn"
             onClick={(event) => {
               event.stopPropagation();
               resetPosition();
             }}
-            disabled={!position}
-            aria-label="Reset to upper right default position"
-            title={position ? "Reset position (upper right)" : "Default position (upper right)"}
+            disabled={!position && cardWidth === DEFAULT_CARD_WIDTH}
+            aria-label="Reset to upper right default position & width"
+            title={position || cardWidth !== DEFAULT_CARD_WIDTH ? "Reset position & width (320px)" : "Default position & width (320px)"}
           >
             <RotateCcw size={13} />
           </button>
@@ -598,15 +761,25 @@ export function DetailsCard(props: DetailsCardProps) {
           return (
             <>
               <div className="relation-header-tags">
-                <div className="relation-endpoint-badge">
+                <button
+                  type="button"
+                  className="relation-endpoint-badge"
+                  onClick={() => onNavigate(displaySource.endpoint.tableId, displaySource.endpoint.fieldNames[0])}
+                  title={`Jump to ${displaySource.table ? displayTableName(displaySource.table) : displaySource.endpoint.tableId}.${displaySource.endpoint.fieldNames[0] || ""}`}
+                >
                   <span className="relation-table-tag">{displaySource.table ? displayTableName(displaySource.table) : displaySource.endpoint.tableId}</span>
                   <span className="relation-field-name">{displaySource.endpoint.fieldNames.join(", ")}</span>
-                </div>
-                <span className="relation-flow-arrow">→</span>
-                <div className="relation-endpoint-badge">
+                </button>
+                <span className="relation-flow-arrow" aria-hidden="true">→</span>
+                <button
+                  type="button"
+                  className="relation-endpoint-badge"
+                  onClick={() => onNavigate(displayTarget.endpoint.tableId, displayTarget.endpoint.fieldNames[0])}
+                  title={`Jump to ${displayTarget.table ? displayTableName(displayTarget.table) : displayTarget.endpoint.tableId}.${displayTarget.endpoint.fieldNames[0] || ""}`}
+                >
                   <span className="relation-table-tag">{displayTarget.table ? displayTableName(displayTarget.table) : displayTarget.endpoint.tableId}</span>
                   <span className="relation-field-name">{displayTarget.endpoint.fieldNames.join(", ")}</span>
-                </div>
+                </button>
               </div>
               <div className="detail-meta">
                 <span>{cardinalityLabel(displaySource.card)}</span>

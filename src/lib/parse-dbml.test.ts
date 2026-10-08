@@ -167,6 +167,14 @@ Table standalone {
   const orders = schema.tables.find(t => t.name === "orders")!;
   assert.equal(tableHeight(orders, true, "headers"), 62);
   assert.ok(tableHeight(orders, true, "keys", ["customer_id"]) < tableHeight(orders, true, "all"));
+
+  const { getTableVisibleFields } = require("./schema");
+  assert.equal(getTableVisibleFields(orders, "headers").length, 0);
+  assert.equal(getTableVisibleFields(orders, "all").length, 3);
+  const keyOnlyFields = getTableVisibleFields(orders, "keys", ["customer_id"]);
+  assert.equal(keyOnlyFields.length, 2);
+  assert.equal(keyOnlyFields[0].name, "id");
+  assert.equal(keyOnlyFields[1].name, "customer_id");
 });
 
 

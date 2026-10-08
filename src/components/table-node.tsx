@@ -3,7 +3,7 @@
 import { memo, useMemo } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { KeyRound, Link2, MessageSquareText, Table2, Pin, PinOff, Plus } from "lucide-react";
-import { handleId, headerTextColor, type SchemaTable, type TableDisplayMode } from "@/lib/schema";
+import { handleId, headerTextColor, getTableVisibleFields, type SchemaTable, type TableDisplayMode } from "@/lib/schema";
 
 export type TableNodeData = {
   table: SchemaTable;
@@ -38,15 +38,10 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
   const isHeadersOnly = displayMode === "headers";
   const isKeysOnly = displayMode === "keys";
 
-  const visibleFields = useMemo(() => {
-    if (isHeadersOnly) return [];
-    if (isKeysOnly) {
-      return table.fields.filter(
-        (f) => f.primaryKey || foreignKeyFieldNames.includes(f.name) || connectedFields.includes(f.name)
-      );
-    }
-    return table.fields;
-  }, [table.fields, isHeadersOnly, isKeysOnly, foreignKeyFieldNames, connectedFields]);
+  const visibleFields = useMemo(
+    () => getTableVisibleFields(table, displayMode, foreignKeyFieldNames, connectedFields),
+    [table, displayMode, foreignKeyFieldNames, connectedFields]
+  );
 
   return (
     <article

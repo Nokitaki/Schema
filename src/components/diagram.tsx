@@ -70,13 +70,6 @@ export function Diagram(props: DiagramProps) {
     const relSet = new Set<string>();
     const fieldMap = new Map<string, string[]>();
 
-    if (!props.selectedTable || !props.selectedField) {
-      return { activeRelationIds: relSet, highlightedFieldsByTable: fieldMap };
-    }
-
-    const selTable = props.selectedTable;
-    const selField = props.selectedField;
-
     const addField = (tableId: string, fieldName: string) => {
       const existing = fieldMap.get(tableId) ?? [];
       if (!existing.includes(fieldName)) {
@@ -84,31 +77,49 @@ export function Diagram(props: DiagramProps) {
       }
     };
 
-    addField(selTable, selField);
-
-    for (const rel of schema.relations) {
-      const isSource = rel.source.tableId === selTable && rel.source.fieldNames.includes(selField);
-      const isTarget = rel.target.tableId === selTable && rel.target.fieldNames.includes(selField);
-
-      if (isSource) {
+    if (props.selectedRelation) {
+      const rel = schema.relations.find((r) => r.id === props.selectedRelation);
+      if (rel) {
         relSet.add(rel.id);
-        const idx = rel.source.fieldNames.indexOf(selField);
-        const targetFieldName = rel.target.fieldNames[idx] || rel.target.fieldNames[0];
-        if (targetFieldName) {
-          addField(rel.target.tableId, targetFieldName);
+        for (const fn of rel.source.fieldNames) {
+          addField(rel.source.tableId, fn);
         }
-      } else if (isTarget) {
-        relSet.add(rel.id);
-        const idx = rel.target.fieldNames.indexOf(selField);
-        const sourceFieldName = rel.source.fieldNames[idx] || rel.source.fieldNames[0];
-        if (sourceFieldName) {
-          addField(rel.source.tableId, sourceFieldName);
+        for (const fn of rel.target.fieldNames) {
+          addField(rel.target.tableId, fn);
+        }
+      }
+    }
+
+    if (props.selectedTable && props.selectedField) {
+      const selTable = props.selectedTable;
+      const selField = props.selectedField;
+
+      addField(selTable, selField);
+
+      for (const rel of schema.relations) {
+        const isSource = rel.source.tableId === selTable && rel.source.fieldNames.includes(selField);
+        const isTarget = rel.target.tableId === selTable && rel.target.fieldNames.includes(selField);
+
+        if (isSource) {
+          relSet.add(rel.id);
+          const idx = rel.source.fieldNames.indexOf(selField);
+          const targetFieldName = rel.target.fieldNames[idx] || rel.target.fieldNames[0];
+          if (targetFieldName) {
+            addField(rel.target.tableId, targetFieldName);
+          }
+        } else if (isTarget) {
+          relSet.add(rel.id);
+          const idx = rel.target.fieldNames.indexOf(selField);
+          const sourceFieldName = rel.source.fieldNames[idx] || rel.source.fieldNames[0];
+          if (sourceFieldName) {
+            addField(rel.source.tableId, sourceFieldName);
+          }
         }
       }
     }
 
     return { activeRelationIds: relSet, highlightedFieldsByTable: fieldMap };
-  }, [schema.relations, props.selectedTable, props.selectedField]);
+  }, [schema.relations, props.selectedTable, props.selectedField, props.selectedRelation]);
 
   const createTableNode = useCallback(
     (table: SchemaTable, existing?: TableFlowNode): TableFlowNode => {
@@ -194,6 +205,8 @@ export function Diagram(props: DiagramProps) {
           relation,
           sourceName: displayTableName(sourceTable),
           targetName: displayTableName(targetTable),
+          sourceFieldName: fieldName,
+          targetFieldName: targetFieldName,
           sourceColor: sourceTable.color,
           targetColor: targetTable.color,
           sourceCardinalityType,
