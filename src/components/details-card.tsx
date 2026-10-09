@@ -29,16 +29,194 @@ function getFieldInitialRelationship(
       type = ">";
     }
   }
+  const targetTbl = schema.tables.find(
+    (t) => t.name.toLowerCase() === fks[0].targetTableName.toLowerCase()
+  );
+  const targetFld = targetTbl?.fields.find(
+    (f) => f.name.toLowerCase() === fks[0].targetFieldName.toLowerCase()
+  );
+  const targetOptional = targetFld ? !targetFld.primaryKey && !targetFld.notNull : false;
+
   return {
     type,
     targetTable: fks[0].targetTableName,
     targetField: fks[0].targetFieldName,
+    targetOptional,
   };
 }
 
 const DEFAULT_CARD_WIDTH = 320;
 const MIN_CARD_WIDTH = 280;
-const EXPANDED_CARD_WIDTH = 540;
+const MAX_CARD_WIDTH = 1400;
+
+interface ActiveViewContext {
+  isTableDetails?: boolean;
+  isFieldEditor?: boolean;
+  isRelationDetails?: boolean;
+  isFieldDetails?: boolean;
+}
+
+function getIntrinsicTextWidth(el: HTMLElement | null): number {
+  if (!el) return 0;
+  try {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rect = range.getBoundingClientRect();
+    if (rect.width > 0) {
+      return Math.ceil(rect.width);
+    }
+  } catch {}
+  const text = el.textContent || "";
+  return Math.ceil(text.length * 8.5);
+}
+
+function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewContext): number {
+  const windowMax = typeof window !== "undefined" ? Math.max(MIN_CARD_WIDTH, window.innerWidth - 32) : 900;
+  const maxWidth = Math.min(windowMax, 900);
+
+  // -------------------------------------------------------------
+  // HIERARCHY RANK 1 (TOP): Table Details View
+  // Check [table name on Table Details] FIRST, then table fields list
+  // -------------------------------------------------------------
+  const isTableDetails = activeView?.isTableDetails ?? Boolean(
+    card.querySelector(".details-card-eyebrow")?.textContent?.includes("TABLE DETAILS")
+  );
+
+  if (isTableDetails) {
+    // 1A. Check [Table Name on Table Details] first (Intrinsic text measurement):
+    const titleRow = card.querySelector(".details-title-row") as HTMLElement | null;
+    let tableNameWidth = 0;
+    if (titleRow) {
+      const titleH2 = titleRow.querySelector("h2") as HTMLElement | null;
+      const indicator = titleRow.querySelector(".details-color-indicator") as HTMLElement | null;
+      const actions = titleRow.querySelector("div[style*='margin-left: auto'], .details-title-actions") as HTMLElement | null;
+
+      const textWidth = getIntrinsicTextWidth(titleH2);
+      const indicatorWidth = indicator ? indicator.offsetWidth : 10;
+      const actionsWidth = actions ? actions.offsetWidth : 56;
+      // Indicator + Gaps (16px) + Actions + Card body padding (32px) + Card border (2px) + Right breathing margin (16px) = 66px
+      tableNameWidth = textWidth + indicatorWidth + actionsWidth + 66;
+    }
+
+    // 1B. Check Table Fields List (Intrinsic unconstrained row measurements):
+    const fieldRows = card.querySelectorAll(".table-field-row");
+    let maxFieldRowWidth = 0;
+    fieldRows.forEach((row) => {
+      const codeEl = row.querySelector(".table-field-main code") as HTMLElement | null;
+      const pillEl = row.querySelector(".field-type-pill") as HTMLElement | null;
+      const reqEl = row.querySelector(".field-req-dot") as HTMLElement | null;
+      const actions = row.querySelector(".table-field-actions") as HTMLElement | null;
+
+      const nameWidth = getIntrinsicTextWidth(codeEl);
+      const pillWidth = pillEl ? getIntrinsicTextWidth(pillEl) + 12 : 0;
+      const reqWidth = reqEl ? 8 : 0;
+      const actionsWidth = actions ? actions.offsetWidth : 44;
+
+      // icon (16) + name + req + pill + actions + inner gaps (22) + row padding (16) + card padding (34) + buffer (14) = 102px
+      const rowContentW = nameWidth + reqWidth + pillWidth + actionsWidth + 102;
+      if (rowContentW > maxFieldRowWidth) maxFieldRowWidth = rowContentW;
+    });
+
+    // 1C. Check Destination Relations if listed in Table Details:
+    const tagsContainer = card.querySelector(".relation-header-tags") as HTMLElement | null;
+    let relationTagsWidth = 0;
+    if (tagsContainer) {
+      const badges = tagsContainer.querySelectorAll(".relation-endpoint-badge");
+      if (badges.length > 0) {
+        let totalBadgesSpan = 0;
+        badges.forEach((b) => {
+          totalBadgesSpan += (b as HTMLElement).offsetWidth;
+        });
+        const arrow = tagsContainer.querySelector(".relation-flow-arrow") as HTMLElement | null;
+        relationTagsWidth = totalBadgesSpan + (arrow ? arrow.offsetWidth : 16) + 64;
+      }
+    }
+
+    const optimalTableWidth = Math.max(
+      tableNameWidth,
+      maxFieldRowWidth,
+      relationTagsWidth,
+      340
+    );
+    return Math.max(MIN_CARD_WIDTH, Math.min(maxWidth, Math.round(optimalTableWidth)));
+  }
+
+  // -------------------------------------------------------------
+  // HIERARCHY RANK 2: Field Editor Form (Adding new field / Editing field)
+  // Base width on dynamic filling fields like reference-connection-badge
+  // -------------------------------------------------------------
+  const isFieldEditor = activeView?.isFieldEditor ?? Boolean(card.querySelector(".field-editor-form"));
+  if (isFieldEditor) {
+    const refBadge = card.querySelector(".reference-connection-badge") as HTMLElement | null;
+    if (refBadge) {
+      const leftCode = refBadge.querySelector(".badge-field-item.left code") as HTMLElement | null;
+      const leftBtn = refBadge.querySelector(".badge-field-item.left .ref-toggle-btn") as HTMLElement | null;
+      const rightCode = refBadge.querySelector(".badge-field-item.right code") as HTMLElement | null;
+      const rightBtn = refBadge.querySelector(".badge-field-item.right .ref-toggle-btn") as HTMLElement | null;
+      const arrow = refBadge.querySelector(".ref-arrow-center") as HTMLElement | null;
+
+      const leftNeeded = Math.max(
+        getIntrinsicTextWidth(leftCode),
+        leftBtn ? leftBtn.offsetWidth : 0,
+        105
+      );
+      const rightNeeded = Math.max(
+        getIntrinsicTextWidth(rightCode),
+        rightBtn ? rightBtn.offsetWidth : 0,
+        105
+      );
+      const arrowNeeded = arrow ? arrow.offsetWidth : 28;
+
+      // Inner gaps (20) + badge padding (24) + config box padding (20) + card padding (32) + buffer (18) = 114px
+      const neededWidth = leftNeeded + rightNeeded + arrowNeeded + 114;
+      return Math.max(380, Math.min(maxWidth, Math.round(neededWidth)));
+    }
+
+    // Clean compact field editor form without active foreign key link
+    return 380;
+  }
+
+  // -------------------------------------------------------------
+  // HIERARCHY RANK 3: Relationship Details View
+  // Base width on the right side of the right relation-endpoint-badge
+  // -------------------------------------------------------------
+  const tagsContainer = card.querySelector(".relation-header-tags") as HTMLElement | null;
+  if (tagsContainer) {
+    const badges = tagsContainer.querySelectorAll(".relation-endpoint-badge");
+    if (badges.length > 0) {
+      let totalBadgesSpan = 0;
+      badges.forEach((b) => {
+        totalBadgesSpan += (b as HTMLElement).offsetWidth;
+      });
+      const arrow = tagsContainer.querySelector(".relation-flow-arrow") as HTMLElement | null;
+      const arrowWidth = arrow ? arrow.offsetWidth : 16;
+      const targetWidth = totalBadgesSpan + arrowWidth + 64;
+      return Math.max(MIN_CARD_WIDTH, Math.min(maxWidth, Math.round(targetWidth)));
+    }
+  }
+
+  // -------------------------------------------------------------
+  // HIERARCHY RANK 4: Field Details View
+  // -------------------------------------------------------------
+  const isFieldDetails = activeView?.isFieldDetails ?? Boolean(
+    card.querySelector(".details-card-eyebrow")?.textContent?.includes("FIELD DETAILS")
+  );
+  if (isFieldDetails) {
+    const titleRow = card.querySelector(".details-title-row") as HTMLElement | null;
+    let fieldTitleWidth = 0;
+    if (titleRow) {
+      const h2 = titleRow.querySelector("h2") as HTMLElement | null;
+      const actions = titleRow.querySelector("div[style*='margin-left: auto']") as HTMLElement | null;
+      fieldTitleWidth = getIntrinsicTextWidth(h2) + (actions ? actions.offsetWidth : 52) + 64;
+    }
+    return Math.max(MIN_CARD_WIDTH, Math.min(maxWidth, Math.round(Math.max(fieldTitleWidth, 340))));
+  }
+
+  // -------------------------------------------------------------
+  // HIERARCHY RANK 5: Default Fallback
+  // -------------------------------------------------------------
+  return 340;
+}
 
 const PRESET_HEADER_COLORS = [
   "#b9ddd1", // Sage / Mint
@@ -107,29 +285,67 @@ export function DetailsCard(props: DetailsCardProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
-  const [cardWidth, setCardWidth] = useState<number>(() => {
+  
+  // Persistent user preference for expand mode and dynamic widths
+  const [isExpanded, setIsExpanded] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return localStorage.getItem("schema:detailsCardIsExpanded") === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  const [isManualExpandedWidth, setIsManualExpandedWidth] = useState(false);
+  const [userCustomExpandedWidth, setUserCustomExpandedWidth] = useState<number | null>(null);
+  const [dynamicExpandedWidth, setDynamicExpandedWidth] = useState<number>(380);
+
+  const [standardWidth, setStandardWidth] = useState<number>(() => {
     if (typeof window === "undefined") return DEFAULT_CARD_WIDTH;
     try {
-      const saved = localStorage.getItem("schema:detailsCardWidth");
+      const saved =
+        localStorage.getItem("schema:detailsCardStandardWidth") ||
+        localStorage.getItem("schema:detailsCardWidth");
       if (saved) {
         const val = parseInt(saved, 10);
-        if (!isNaN(val) && val >= MIN_CARD_WIDTH && val <= 1400) {
+        if (!isNaN(val) && val >= MIN_CARD_WIDTH && val <= MAX_CARD_WIDTH) {
           return val;
         }
       }
     } catch {}
     return DEFAULT_CARD_WIDTH;
   });
+
+  const cardWidth = isExpanded
+    ? (isManualExpandedWidth && userCustomExpandedWidth !== null ? userCustomExpandedWidth : dynamicExpandedWidth)
+    : standardWidth;
+
+  const isExpandedRef = useRef(isExpanded);
+  useEffect(() => {
+    isExpandedRef.current = isExpanded;
+  }, [isExpanded]);
+
+  const updateCardWidth = useCallback((newWidth: number) => {
+    const clamped = Math.max(MIN_CARD_WIDTH, Math.min(MAX_CARD_WIDTH, newWidth));
+    if (isExpandedRef.current) {
+      setIsManualExpandedWidth(true);
+      setUserCustomExpandedWidth(clamped);
+      try {
+        localStorage.setItem("schema:detailsCardExpandedWidth", clamped.toString());
+      } catch {}
+    } else {
+      setStandardWidth(clamped);
+      try {
+        localStorage.setItem("schema:detailsCardStandardWidth", clamped.toString());
+        localStorage.setItem("schema:detailsCardWidth", clamped.toString());
+      } catch {}
+    }
+  }, []);
+
   const [localIsAddingField, setLocalIsAddingField] = useState(false);
   const [editingFieldItem, setEditingFieldItem] = useState<SchemaField | null>(null);
   const [deletingFieldItem, setDeletingFieldItem] = useState<SchemaField | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("schema:detailsCardWidth", cardWidth.toString());
-    } catch {}
-  }, [cardWidth]);
 
   const isAddingField = isAddingFieldProp !== undefined ? isAddingFieldProp : localIsAddingField;
   const setIsAddingField = (val: boolean) => {
@@ -138,21 +354,115 @@ export function DetailsCard(props: DetailsCardProps) {
   };
 
   useEffect(() => {
-    // Reset temporary states on table/field selection change
+    // Reset temporary states and manual drag overrides on table/field/relation selection change
     setEditingFieldItem(null);
     setDeletingFieldItem(null);
-  }, [selectedTable, selectedField]);
+    setIsManualExpandedWidth(false);
+    setUserCustomExpandedWidth(null);
+  }, [selectedTable, selectedField, selectedRelation]);
+
+  const table = schema.tables.find((item) => item.id === selectedTable);
+  const field = table?.fields.find((item) => item.name === selectedField);
+  const relation = schema.relations.find((item) => item.id === selectedRelation);
+  const isTableDetails = Boolean(table && !field && !relation && !isAddingField && !editingFieldItem);
+  const isFieldEditor = Boolean(isAddingField || editingFieldItem);
+  const isRelationDetails = Boolean(relation && !table);
+  const isFieldDetails = Boolean(table && field);
 
   const resetPosition = useCallback(() => {
     setIsResetting(true);
     onPositionChange(null);
-    setCardWidth(DEFAULT_CARD_WIDTH);
+    setIsExpanded(false);
+    setIsManualExpandedWidth(false);
+    setUserCustomExpandedWidth(null);
+    setStandardWidth(DEFAULT_CARD_WIDTH);
+    try {
+      localStorage.setItem("schema:detailsCardIsExpanded", "false");
+      localStorage.removeItem("schema:detailsCardExpandedWidth");
+      localStorage.setItem("schema:detailsCardStandardWidth", DEFAULT_CARD_WIDTH.toString());
+      localStorage.setItem("schema:detailsCardWidth", DEFAULT_CARD_WIDTH.toString());
+    } catch {}
     setTimeout(() => setIsResetting(false), 240);
   }, [onPositionChange]);
 
   const toggleExpand = useCallback(() => {
-    setCardWidth((curr) => (curr > DEFAULT_CARD_WIDTH ? DEFAULT_CARD_WIDTH : EXPANDED_CARD_WIDTH));
-  }, []);
+    setIsExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("schema:detailsCardIsExpanded", next ? "true" : "false");
+      } catch {}
+      if (next) {
+        setIsManualExpandedWidth(false);
+        setUserCustomExpandedWidth(null);
+        if (cardRef.current) {
+          requestAnimationFrame(() => {
+            if (cardRef.current) {
+              const optimal = measureOptimalCardWidth(cardRef.current, {
+                isTableDetails,
+                isFieldEditor,
+                isRelationDetails,
+                isFieldDetails,
+              });
+              setDynamicExpandedWidth(optimal);
+            }
+          });
+        }
+      }
+      return next;
+    });
+  }, [isTableDetails, isFieldEditor, isRelationDetails, isFieldDetails]);
+
+  // Dynamically compute optimal card width based on active content when expanded
+  useEffect(() => {
+    if (!isExpanded || isManualExpandedWidth) return;
+    const card = cardRef.current;
+    if (!card) return;
+
+    const updateOptimalWidth = () => {
+      if (!cardRef.current) return;
+      const optimal = measureOptimalCardWidth(cardRef.current, {
+        isTableDetails,
+        isFieldEditor,
+        isRelationDetails,
+        isFieldDetails,
+      });
+      setDynamicExpandedWidth((prev) => {
+        if (Math.abs(prev - optimal) > 3) {
+          return optimal;
+        }
+        return prev;
+      });
+    };
+
+    const animId = requestAnimationFrame(updateOptimalWidth);
+
+    const observer = new MutationObserver(() => {
+      requestAnimationFrame(updateOptimalWidth);
+    });
+
+    observer.observe(card, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
+    return () => {
+      cancelAnimationFrame(animId);
+      observer.disconnect();
+    };
+  }, [
+    isExpanded,
+    isManualExpandedWidth,
+    isTableDetails,
+    isFieldEditor,
+    isRelationDetails,
+    isFieldDetails,
+    selectedTable,
+    selectedField,
+    selectedRelation,
+    isAddingField,
+    editingFieldItem,
+  ]);
 
   const startResizeLeft = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -182,7 +492,7 @@ export function DetailsCard(props: DetailsCardProps) {
       if (isDockedDefault) {
         // Docked on right: dragging left (negative deltaX) increases width
         const nextWidth = Math.max(MIN_CARD_WIDTH, Math.min(maxAllowedWidth, startWidth - deltaX));
-        setCardWidth(Math.round(nextWidth));
+        updateCardWidth(Math.round(nextWidth));
       } else {
         // Floating at custom (x, y): left edge moves, right edge stays anchored
         let nextLeft = currentCardLeft + deltaX;
@@ -199,7 +509,7 @@ export function DetailsCard(props: DetailsCardProps) {
         nextLeft = Math.max(8, nextLeft);
         nextWidth = Math.min(nextWidth, cardRight - nextLeft);
 
-        setCardWidth(Math.round(nextWidth));
+        updateCardWidth(Math.round(nextWidth));
         onPositionChange({ x: Math.round(nextLeft), y: position.y });
       }
     };
@@ -214,7 +524,7 @@ export function DetailsCard(props: DetailsCardProps) {
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
-  }, [position, onPositionChange]);
+  }, [position, onPositionChange, updateCardWidth]);
 
   const startResizeRight = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -242,11 +552,11 @@ export function DetailsCard(props: DetailsCardProps) {
       if (isDockedDefault) {
         const maxAllowedWidth = Math.max(MIN_CARD_WIDTH, containerRect.width - 28);
         const nextWidth = Math.max(MIN_CARD_WIDTH, Math.min(maxAllowedWidth, startWidth - deltaX));
-        setCardWidth(Math.round(nextWidth));
+        updateCardWidth(Math.round(nextWidth));
       } else {
         const maxAllowedWidth = Math.max(MIN_CARD_WIDTH, containerRect.width - currentCardLeft - 8);
         const nextWidth = Math.max(MIN_CARD_WIDTH, Math.min(maxAllowedWidth, startWidth + deltaX));
-        setCardWidth(Math.round(nextWidth));
+        updateCardWidth(Math.round(nextWidth));
       }
     };
 
@@ -260,7 +570,7 @@ export function DetailsCard(props: DetailsCardProps) {
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
-  }, [position, onPositionChange]);
+  }, [position, onPositionChange, updateCardWidth]);
 
   const startDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -311,9 +621,6 @@ export function DetailsCard(props: DetailsCardProps) {
     window.addEventListener("pointercancel", onPointerUp);
   }, [onPositionChange]);
 
-  const table = schema.tables.find((item) => item.id === selectedTable);
-  const field = table?.fields.find((item) => item.name === selectedField);
-  const relation = schema.relations.find((item) => item.id === selectedRelation);
   const foreignKeys = (table && field) ? getFieldForeignKeys(schema, table.id, field.name) : [];
 
   if (!table && !relation) return null;
@@ -324,7 +631,7 @@ export function DetailsCard(props: DetailsCardProps) {
   return (
     <aside
       ref={cardRef}
-      className={`floating-details-card nodrag nopan ${isDragging ? "is-dragging" : ""} ${isResizing ? "is-resizing" : ""} ${isResetting ? "is-resetting" : ""}`}
+      className={`floating-details-card nodrag nopan ${isDragging ? "is-dragging" : ""} ${isResizing ? "is-resizing" : ""} ${isResetting ? "is-resetting" : ""} ${isExpanded ? "is-expanded-mode" : ""}`}
       style={{
         width: `${cardWidth}px`,
         ...(position
@@ -342,14 +649,14 @@ export function DetailsCard(props: DetailsCardProps) {
         className="details-card-resize-handle left"
         onPointerDown={startResizeLeft}
         onDoubleClick={toggleExpand}
-        title="Drag to resize width (Double-click to expand/collapse)"
+        title={`Drag to resize width (Double-click to ${isExpanded ? "collapse" : "expand"})`}
         aria-hidden="true"
       />
       <div
         className="details-card-resize-handle right"
         onPointerDown={startResizeRight}
         onDoubleClick={toggleExpand}
-        title="Drag to resize width (Double-click to expand/collapse)"
+        title={`Drag to resize width (Double-click to ${isExpanded ? "collapse" : "expand"})`}
         aria-hidden="true"
       />
       <div className="details-card-header" onPointerDown={startDrag}>
@@ -361,15 +668,15 @@ export function DetailsCard(props: DetailsCardProps) {
         </div>
         <div className="details-header-actions">
           <button
-            className="icon-button details-expand-btn"
+            className={`icon-button details-expand-btn ${isExpanded ? "is-active" : ""}`}
             onClick={(event) => {
               event.stopPropagation();
               toggleExpand();
             }}
-            aria-label={cardWidth > DEFAULT_CARD_WIDTH ? "Collapse to default width (320px)" : "Expand width (540px)"}
-            title={cardWidth > DEFAULT_CARD_WIDTH ? "Collapse to default width (320px)" : "Expand width (540px)"}
+            aria-label={isExpanded ? `Collapse width (${standardWidth}px)` : `Auto-expand to content (${cardWidth}px)`}
+            title={isExpanded ? `Collapse to compact width (${standardWidth}px)` : `Auto-expand to dynamic content width`}
           >
-            {cardWidth > DEFAULT_CARD_WIDTH ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            {isExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </button>
           <button
             className="icon-button details-reset-btn"
@@ -377,9 +684,9 @@ export function DetailsCard(props: DetailsCardProps) {
               event.stopPropagation();
               resetPosition();
             }}
-            disabled={!position && cardWidth === DEFAULT_CARD_WIDTH}
+            disabled={!position && !isExpanded && standardWidth === DEFAULT_CARD_WIDTH}
             aria-label="Reset to upper right default position & width"
-            title={position || cardWidth !== DEFAULT_CARD_WIDTH ? "Reset position & width (320px)" : "Default position & width (320px)"}
+            title={position || isExpanded || standardWidth !== DEFAULT_CARD_WIDTH ? "Reset position & width (320px)" : "Default position & width (320px)"}
           >
             <RotateCcw size={13} />
           </button>

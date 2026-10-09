@@ -5,6 +5,7 @@ export interface FieldRelationshipInput {
   type: ">" | "<" | "-" | "<>";
   targetTable: string;
   targetField: string;
+  targetOptional?: boolean;
 }
 
 export interface FieldInput {
@@ -234,10 +235,75 @@ export function addFieldToTable(source: string, tableName: string, field: FieldI
     }
   }
 
-  const result = source.slice(0, block.openBrace + 1) + newBody + source.slice(block.closeBrace);
+  let result = source.slice(0, block.openBrace + 1) + newBody + source.slice(block.closeBrace);
+  if (
+    field.relationship?.targetOptional !== undefined &&
+    field.relationship.targetTable &&
+    field.relationship.targetField
+  ) {
+    result = syncTargetFieldModality(
+      result,
+      field.relationship.targetTable,
+      field.relationship.targetField,
+      field.relationship.targetOptional
+    );
+  }
+
   // Verify DBML parse
   parseDbml(result);
   return result;
+}
+
+/**
+ * Synchronizes the target field nullability in its table block if not a primary key.
+ */
+export function syncTargetFieldModality(
+  source: string,
+  targetTableName: string,
+  targetFieldName: string,
+  targetOptional: boolean
+): string {
+  const block = findTableBlock(source, targetTableName);
+  if (!block) return source;
+
+  const escaped = targetFieldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const fieldLineRegex = new RegExp(`(^|\\n)([\\t ]*(?:"${escaped}"|${escaped})\\s+[^\\n\\r]*)`, "m");
+  const match = fieldLineRegex.exec(block.body);
+  if (!match) return source;
+
+  const oldLine = match[2];
+  // If it's a primary key, do not modify nullability (PKs must remain mandatory)
+  if (/\[[^\]]*\bpk\b[^\]]*\]/i.test(oldLine)) return source;
+
+  let newLine = oldLine;
+  const hasNotNull = /\[[^\]]*\bnot\s+null\b[^\]]*\]/i.test(oldLine);
+
+  if (targetOptional && hasNotNull) {
+    // Remove "not null"
+    newLine = oldLine
+      .replace(/(\[\s*)not\s+null\s*,\s*/i, "$1")
+      .replace(/,\s*not\s+null\s*(\])/i, "$1")
+      .replace(/\[\s*not\s+null\s*\]/i, "");
+  } else if (!targetOptional && !hasNotNull) {
+    // Add "not null"
+    if (/\[([^\]]+)\]/.test(oldLine)) {
+      newLine = oldLine.replace(/\[([^\]]+)\]/, "[not null, $1]");
+    } else {
+      newLine = `${oldLine} [not null]`;
+    }
+  }
+
+  if (newLine !== oldLine) {
+    const updatedBody = block.body.replace(oldLine, newLine);
+    const updatedSource = source.slice(0, block.openBrace + 1) + updatedBody + source.slice(block.closeBrace);
+    try {
+      parseDbml(updatedSource);
+      return updatedSource;
+    } catch {
+      return source;
+    }
+  }
+  return source;
 }
 
 /**
@@ -301,6 +367,20 @@ export function updateFieldInTable(
       "gim"
     );
     result = result.replace(standaloneRefRegex, "");
+
+    if (
+      updatedField.relationship &&
+      updatedField.relationship.targetOptional !== undefined &&
+      updatedField.relationship.targetTable &&
+      updatedField.relationship.targetField
+    ) {
+      result = syncTargetFieldModality(
+        result,
+        updatedField.relationship.targetTable,
+        updatedField.relationship.targetField,
+        updatedField.relationship.targetOptional
+      );
+    }
   }
 
   parseDbml(result);

@@ -67,6 +67,12 @@ export function FieldEditorForm({
   const [targetFieldName, setTargetFieldName] = useState<string>(
     initialRelationship?.targetField || ""
   );
+  const [targetNotNull, setTargetNotNull] = useState<boolean>(() => {
+    if (initialRelationship?.targetOptional !== undefined) {
+      return !initialRelationship.targetOptional;
+    }
+    return true; // Default target is mandatory
+  });
 
   const selectedTargetTable = tables.find(
     (t) => t.name.toLowerCase() === targetTableName.toLowerCase()
@@ -92,6 +98,9 @@ export function FieldEditorForm({
         if (targetFld && type === "varchar(255)" && !initialField) {
           setType(targetFld.type);
         }
+        if (targetFld) {
+          setTargetNotNull(targetFld.primaryKey || targetFld.notNull !== false);
+        }
       }
     }
   };
@@ -107,8 +116,19 @@ export function FieldEditorForm({
       if (targetFld && !initialField) {
         setType(targetFld.type);
       }
+      if (targetFld) {
+        setTargetNotNull(targetFld.primaryKey || targetFld.notNull !== false);
+      }
     } else {
       setTargetFieldName("");
+    }
+  };
+
+  const handleTargetFieldChange = (newFieldName: string) => {
+    setTargetFieldName(newFieldName);
+    const targetFld = targetTableFields.find((f) => f.name.toLowerCase() === newFieldName.toLowerCase());
+    if (targetFld) {
+      setTargetNotNull(targetFld.primaryKey || targetFld.notNull !== false);
     }
   };
 
@@ -168,6 +188,7 @@ export function FieldEditorForm({
               type: relType,
               targetTable: targetTableName,
               targetField: targetFieldName,
+              targetOptional: !targetNotNull,
             }
           : isEditing && initialRelationship
           ? null
@@ -332,7 +353,7 @@ export function FieldEditorForm({
                 <select
                   id="ref-target-field"
                   value={targetFieldName}
-                  onChange={(e) => setTargetFieldName(e.target.value)}
+                  onChange={(e) => handleTargetFieldChange(e.target.value)}
                   className="form-control form-select"
                   disabled={!targetTableName}
                   required
@@ -350,30 +371,14 @@ export function FieldEditorForm({
                 <label htmlFor="ref-cardinality-select" className="sub-label">Relationship Cardinality</label>
                 <select
                   id="ref-cardinality-select"
-                  value={`${relType}:${notNull || primaryKey ? "mandatory" : "optional"}`}
-                  onChange={(e) => {
-                    const [selectedType, modality] = e.target.value.split(":") as [
-                      ">" | "<" | "-" | "<>",
-                      "mandatory" | "optional"
-                    ];
-                    setRelType(selectedType);
-                    if (modality === "optional") {
-                      setNotNull(false);
-                      if (primaryKey) setPrimaryKey(false);
-                    } else {
-                      setNotNull(true);
-                    }
-                  }}
+                  value={relType}
+                  onChange={(e) => setRelType(e.target.value as ">" | "<" | "-" | "<>")}
                   className="form-control form-select"
                 >
-                  <option value="-:mandatory">One-to-one ( - )</option>
-                  <option value="-:optional">One-to-one, Optional ( - )</option>
-                  <option value="<:mandatory">One-to-many ( &lt; )</option>
-                  <option value="<:optional">One-to-many, Optional ( &lt; )</option>
-                  <option value=">:mandatory">Many-to-one ( &gt; )</option>
-                  <option value=">:optional">Many-to-one, Optional ( &gt; )</option>
-                  <option value="<>:mandatory">Many-to-many ( &lt;&gt; )</option>
-                  <option value="<>:optional">Many-to-many, Optional ( &lt;&gt; )</option>
+                  <option value="-">One-to-one ( - )</option>
+                  <option value="<">One-to-many ( &lt; )</option>
+                  <option value=">">Many-to-one ( &gt; )</option>
+                  <option value="<>">Many-to-many ( &lt;&gt; )</option>
                 </select>
               </div>
             </div>
@@ -381,22 +386,46 @@ export function FieldEditorForm({
             {targetTableName && targetFieldName && (
               <div className="reference-summary-bar">
                 <div className="reference-connection-badge">
-                  <code>{tableName}.{name || "new_field"}</code>
-                  <span className="ref-arrow-symbol">
-                    {relType === ">" ? "→" : relType === "<" ? "←" : relType === "<>" ? "↔" : "—"}
-                  </span>
-                  <code>{targetTableName}.{targetFieldName}</code>
-                  <button
-                    type="button"
-                    className={`ref-modality-badge ${notNull || primaryKey ? "is-mandatory" : "is-optional"}`}
-                    onClick={() => {
-                      if (primaryKey) setPrimaryKey(false);
-                      setNotNull(!notNull);
-                    }}
-                    title={`Click to toggle: currently ${notNull || primaryKey ? "Mandatory" : "Optional"}`}
-                  >
-                    {notNull || primaryKey ? "Mandatory" : "Optional"}
-                  </button>
+                  <div className="badge-field-item left">
+                    <span className="modality-endpoint-role">THIS FIELD</span>
+                    <code title={`${tableName}.${name || "new_field"}`}>
+                      {tableName}.{name || "new_field"}
+                    </code>
+                    <button
+                      type="button"
+                      className={`ref-toggle-btn ${notNull || primaryKey ? "is-mandatory" : "is-optional"}`}
+                      onClick={() => {
+                        if (primaryKey) setPrimaryKey(false);
+                        setNotNull(!notNull);
+                      }}
+                      title={`Click to switch: currently ${notNull || primaryKey ? "Mandatory (1)" : "Optional (0)"}`}
+                    >
+                      <span className="modality-symbol">{notNull || primaryKey ? "||" : "O|"}</span>
+                      <span>{notNull || primaryKey ? "Mandatory" : "Optional"}</span>
+                    </button>
+                  </div>
+
+                  <div className="ref-arrow-center">
+                    <span className="ref-arrow-symbol">
+                      {relType === ">" ? "→" : relType === "<" ? "←" : relType === "<>" ? "↔" : "—"}
+                    </span>
+                  </div>
+
+                  <div className="badge-field-item right">
+                    <span className="modality-endpoint-role">TARGET FIELD</span>
+                    <code title={`${targetTableName}.${targetFieldName}`}>
+                      {targetTableName}.{targetFieldName}
+                    </code>
+                    <button
+                      type="button"
+                      className={`ref-toggle-btn ${targetNotNull ? "is-mandatory" : "is-optional"}`}
+                      onClick={() => setTargetNotNull(!targetNotNull)}
+                      title={`Click to switch: currently ${targetNotNull ? "Mandatory (1)" : "Optional (0)"}`}
+                    >
+                      <span className="modality-symbol">{targetNotNull ? "||" : "O|"}</span>
+                      <span>{targetNotNull ? "Mandatory" : "Optional"}</span>
+                    </button>
+                  </div>
                 </div>
                 {selectedTargetField && selectedTargetField.type !== type && (
                   <button

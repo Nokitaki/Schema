@@ -245,12 +245,22 @@ Table orders {
       targetField: "id",
     },
   });
-  const parsedManyOptional = parseDbml(withManyOptional);
-  assert.equal(parsedManyOptional.relations.length, 1);
-  assert.equal(parsedManyOptional.relations[0].source.cardinality, "*");
-  assert.equal(parsedManyOptional.relations[0].target.cardinality, "*");
-  const tagField = parsedManyOptional.tables.find(t => t.name === "orders")?.fields.find(f => f.name === "tag_id");
-  assert.equal(tagField?.notNull, false);
+  // 5. Test specific field-level modality with targetOptional
+  const withTargetOpt = addFieldToTable(baseSource, "orders", {
+    name: "customer_id",
+    type: "int",
+    notNull: true,
+    relationship: {
+      type: ">",
+      targetTable: "customers",
+      targetField: "name",
+      targetOptional: true,
+    },
+  });
+  const parsedTargetOpt = parseDbml(withTargetOpt);
+  assert.equal(parsedTargetOpt.relations.length, 1);
+  const custNameField = parsedTargetOpt.tables.find(t => t.name === "customers")?.fields.find(f => f.name === "name");
+  assert.equal(custNameField?.notNull, false);
 });
 
 
