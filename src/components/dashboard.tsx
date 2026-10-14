@@ -54,13 +54,15 @@ export function Dashboard({
   onSelectSchema,
   onSchemaForked,
   currentUser,
-  initialTab = "schemas"
+  initialTab = "schemas",
+  onRequireAuth,
 }: {
   schemas: SchemaData[];
   onSelectSchema: (id: string) => void;
   onSchemaForked?: () => void;
   currentUser?: any;
   initialTab?: "schemas" | "prs";
+  onRequireAuth?: (prompt?: string) => void;
 }) {
   const [tab, setTab] = useState<"schemas" | "prs">(initialTab);
   const [schemaToDelete, setSchemaToDelete] = useState<string | null>(null);
@@ -97,6 +99,14 @@ export function Dashboard({
 
   async function forkSchema(e: React.MouseEvent, schemaId: string) {
     e.stopPropagation();
+    if (!currentUser) {
+      if (onRequireAuth) {
+        onRequireAuth("Please sign in to fork schemas into your personal workspace.");
+      } else {
+        alert("Please sign in to fork schemas.");
+      }
+      return;
+    }
     const res = await fetch("/api/schemas/fork", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

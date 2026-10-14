@@ -1,13 +1,21 @@
 "use client";
 
 import { type RefObject } from "react";
-import { ArrowUpRight, Eye, SlidersHorizontal, X, Layers, Unlink } from "lucide-react";
+import { ArrowUpRight, Eye, SlidersHorizontal, X, Layers, Unlink, RotateCcw } from "lucide-react";
 import type { ViewerSettings } from "@/lib/schema";
 
-export function SettingsDialog({ dialogRef, settings, onChange }: {
+export function SettingsDialog({
+  dialogRef,
+  settings,
+  onChange,
+  currentUser,
+  onResetPreferences,
+}: {
   dialogRef: RefObject<HTMLDialogElement | null>;
   settings: ViewerSettings;
   onChange: (settings: ViewerSettings) => void;
+  currentUser?: { name: string; username: string } | null;
+  onResetPreferences?: () => void;
 }) {
   return <dialog ref={dialogRef} className="settings-dialog" aria-labelledby="settings-title" onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
     <div className="dialog-content">
@@ -75,7 +83,26 @@ export function SettingsDialog({ dialogRef, settings, onChange }: {
       <label className="toggle-setting"><span><strong>Diagram overview</strong><small>Keep the minimap in the corner.</small></span><input type="checkbox" checked={settings.showMinimap} onChange={(event) => onChange({ ...settings, showMinimap: event.target.checked })} /></label>
       <label className="toggle-setting"><span><strong>Table &amp; field details</strong><small>Show the details card when inspecting a table or field.</small></span><input type="checkbox" checked={settings.showDetails ?? true} onChange={(event) => onChange({ ...settings, showDetails: event.target.checked })} /></label>
       <label className="toggle-setting"><span><strong>Hide unlinked tables</strong><small>Hide tables that have no connecting relationships.</small></span><input type="checkbox" checked={settings.hideUnlinked ?? false} onChange={(event) => onChange({ ...settings, hideUnlinked: event.target.checked })} /></label>
-      <div className="dialog-footer"><span>Saved in this browser</span><form method="dialog"><button className="button primary">Done</button></form></div>
+      <div className="dialog-footer">
+        <span style={{ fontSize: "12px", color: "var(--muted)" }}>
+          Saved to your profile {currentUser ? `(@${currentUser.username})` : ""}
+        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          {onResetPreferences && (
+            <button
+              type="button"
+              className="button ghost"
+              style={{ fontSize: "12px", display: "flex", alignItems: "center", gap: "5px", padding: "4px 8px" }}
+              onClick={onResetPreferences}
+              title="Reset all diagram viewer settings to defaults"
+            >
+              <RotateCcw size={12} />
+              <span>Reset defaults</span>
+            </button>
+          )}
+          <form method="dialog"><button className="button primary">Done</button></form>
+        </div>
+      </div>
     </div>
   </dialog>;
 }

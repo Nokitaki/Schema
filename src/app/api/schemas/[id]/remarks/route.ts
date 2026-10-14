@@ -1,12 +1,19 @@
 import db from "@/lib/db";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { verifySession } from "@/lib/auth";
 import crypto from "crypto";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const resolvedParams = await params;
     const schemaId = resolvedParams.id;
+    const cookieStore = await cookies();
+    const userId = verifySession(cookieStore.get("session_user_id")?.value || "");
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
     const remarks = db.prepare("SELECT * FROM schema_remarks WHERE schema_id = ?").all(schemaId);
     return NextResponse.json(remarks);
   } catch (error) {
@@ -19,7 +26,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const resolvedParams = await params;
     const schemaId = resolvedParams.id;
     const cookieStore = await cookies();
-    const userId = cookieStore.get("session_user_id")?.value;
+    const userId = verifySession(cookieStore.get("session_user_id")?.value || "");
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

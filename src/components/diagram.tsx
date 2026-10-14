@@ -28,6 +28,7 @@ interface DiagramProps {
   onSettingsChange?: (settings: ViewerSettings) => void;
   onTogglePin?: (tableId: string) => void;
   onStartAddField?: (tableId: string) => void;
+  onNodeDragStop?: () => void;
 }
 
 export function Diagram(props: DiagramProps) {
@@ -233,7 +234,7 @@ export function Diagram(props: DiagramProps) {
 
   return <ReactFlow<TableFlowNode, RelationshipFlowEdge>
     nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-    onNodesChange={onNodesChange} onInit={props.onInit}
+    onNodesChange={onNodesChange} onNodeDragStop={() => props.onNodeDragStop?.()} onInit={props.onInit}
     onNodeClick={(_, node) => onInspect(node.id)}
     onEdgeClick={(_, edge) => edge.data && props.onRelationSelect(edge.data.relation.id)}
     onPaneClick={props.onClearSelection}

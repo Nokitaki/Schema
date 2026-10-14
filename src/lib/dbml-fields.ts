@@ -429,3 +429,190 @@ export function deleteFieldFromTable(
   parseDbml(result);
   return result;
 }
+
+export interface TableInput {
+  name: string;
+  schema?: string;
+  color?: string;
+  note?: string;
+  fields?: FieldInput[];
+}
+
+/**
+ * Adds a new table to DBML source.
+ */
+export function addTableToSchema(source: string, tableInput: TableInput): string {
+  const cleanName = tableInput.name.trim();
+  if (!cleanName) {
+    throw new Error("Table name is required.");
+  }
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanName)) {
+    throw new Error("Table name must start with a letter/underscore and contain only alphanumeric characters.");
+  }
+
+  // Check if table block exists
+  if (findTableBlock(source, cleanName)) {
+    throw new Error(`A table named "${cleanName}" already exists.`);
+  }
+
+  const fields = tableInput.fields && tableInput.fields.length > 0
+    ? tableInput.fields
+    : [{ name: "id", type: "integer", primaryKey: true, increment: true }];
+
+  const qualifiedName = tableInput.schema && tableInput.schema.trim()
+    ? `${tableInput.schema.trim()}.${cleanName}`
+    : cleanName;
+
+  const colorAttr = tableInput.color && tableInput.color.trim()
+    ? ` [headercolor: ${tableInput.color.trim()}]`
+    : "";
+
+  let block = `\nTable ${qualifiedName}${colorAttr} {\n`;
+  for (const f of fields) {
+    block += formatFieldLine(f, "  ") + "\n";
+  }
+
+  if (tableInput.note && tableInput.note.trim()) {
+    const escapedNote = tableInput.note.trim().replace(/'/g, "\\'");
+    block += `  Note: '${escapedNote}'\n`;
+  }
+  block += `}\n`;
+
+  const updatedSource = source.trimEnd() + "\n" + block;
+  parseDbml(updatedSource);
+  return updatedSource;
+}
+
+/**
+ * Deletes a table and all references to it from DBML source.
+ */
+export function deleteTableFromSchema(source: string, tableName: string): string {
+  const block = findTableBlock(source, tableName);
+  if (!block) {
+    throw new Error(`Table "${tableName}" not found in DBML.`);
+  }
+
+  // Also remove settings brackets on the table header if present, up to newline
+  let cutEnd = block.closeBrace + 1;
+  const trailingRest = source.slice(cutEnd);
+  const trailingHeaderColorMatch = trailingRest.match(/^[ \t]*\[[^\]]*\][ \t]*/);
+  if (trailingHeaderColorMatch) {
+    cutEnd += trailingHeaderColorMatch[0].length;
+  }
+  if (source[cutEnd] === "\n") cutEnd++;
+  else if (source.startsWith("\r\n", cutEnd)) cutEnd += 2;
+
+  let result = source.slice(0, block.tableStart) + source.slice(cutEnd);
+
+  // Clean up standalone Ref: lines mentioning this table
+  const escapedTable = tableName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const refRegex = new RegExp(
+    `(^|\\r?\\n)[\\t ]*(?:Ref(?:\\s+[A-Za-z0-9_"]+)?\\s*:\\s*)[^\\n\\r]*\\b(?:${escapedTable}|"${escapedTable}")\\.[^\\n\\r]*`,
+    "gim"
+  );
+  result = result.replace(refRegex, "");
+
+  // Clean up inline refs in other tables pointing to this table
+  const inlineRefRegex = new RegExp(
+    `,?\\s*ref\\s*:\\s*[><\\-]{1,2}\\s*(?:${escapedTable}|"${escapedTable}")\\.[a-zA-Z0-9_"]+`,
+    "gi"
+  );
+  result = result.replace(inlineRefRegex, "");
+
+  parseDbml(result);
+  return result;
+}
+
+function formatDbmlIdentifier(name: string): string {
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return name;
+  return `"${name.replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Disconnects (deletes) a relationship between two tables in DBML source.
+ */
+export function deleteRelationshipFromSchema(
+  source: string,
+  sourceTable: string,
+  sourceField: string,
+  targetTable: string,
+  targetField: string
+): string {
+  const escA = sourceTable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escF_A = sourceField.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escB = targetTable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escF_B = targetField.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  // 1. Standalone Ref: single line (in either direction)
+  const standaloneRefRegex = new RegExp(
+    `^[\\t ]*(?:Ref(?:\\s+[A-Za-z0-9_"]+)?\\s*:\\s*)(?:(?:[A-Za-z0-9_"]+\\.)?(?:${escA}|"${escA}")\\.(?:${escF_A}|"${escF_A}")\\s*[><\\-]{1,2}\\s*(?:[A-Za-z0-9_"]+\\.)?(?:${escB}|"${escB}")\\.(?:${escF_B}|"${escF_B}")|(?:[A-Za-z0-9_"]+\\.)?(?:${escB}|"${escB}")\\.(?:${escF_B}|"${escF_B}")\\s*[><\\-]{1,2}\\s*(?:[A-Za-z0-9_"]+\\.)?(?:${escA}|"${escA}")\\.(?:${escF_A}|"${escF_A}"))[^\\r\\n]*\\r?\\n?`,
+    "gim"
+  );
+  let result = source.replace(standaloneRefRegex, "");
+
+  // 2. Standalone Ref: block syntax Ref { TableA.fieldA > TableB.fieldB }
+  const refBlockRegex = new RegExp(
+    `^[\\t ]*Ref(?:\\s+[A-Za-z0-9_"]+)?\\s*\\{[\\s\\S]*?(?:(?:[A-Za-z0-9_"]+\\.)?(?:${escA}|"${escA}")\\.(?:${escF_A}|"${escF_A}")\\s*[><\\-]{1,2}\\s*(?:[A-Za-z0-9_"]+\\.)?(?:${escB}|"${escB}")\\.(?:${escF_B}|"${escF_B}")|(?:[A-Za-z0-9_"]+\\.)?(?:${escB}|"${escB}")\\.(?:${escF_B}|"${escF_B}")\\s*[><\\-]{1,2}\\s*(?:[A-Za-z0-9_"]+\\.)?(?:${escA}|"${escA}")\\.(?:${escF_A}|"${escF_A}"))[\\s\\S]*?\\}\\r?\\n?`,
+    "gim"
+  );
+  result = result.replace(refBlockRegex, "");
+
+  // 3. Inline refs inside field brackets [...]
+  const targetPattern = `(?:(?:[A-Za-z0-9_"]+\\.)?(?:${escB}|"${escB}")\\.(?:${escF_B}|"${escF_B}")|(?:[A-Za-z0-9_"]+\\.)?(?:${escA}|"${escA}")\\.(?:${escF_A}|"${escF_A}"))`;
+  const inlineRefPattern = new RegExp(`ref\\s*:\\s*[><\\-]{1,2}\\s*${targetPattern}`, "i");
+
+  result = result.replace(/\[([^\]]*)\]/g, (match, inside) => {
+    if (!inlineRefPattern.test(inside)) {
+      return match;
+    }
+
+    const cleaned = inside
+      .replace(new RegExp(`,?\\s*ref\\s*:\\s*[><\\-]{1,2}\\s*${targetPattern}\\s*,?`, "gi"), (m: string) => {
+        if (m.startsWith(",") && m.endsWith(",")) return ", ";
+        return "";
+      })
+      .trim()
+      .replace(/^,\s*/, "")
+      .replace(/,\s*$/, "")
+      .replace(/\s*,\s*/g, ", ");
+
+    if (!cleaned) {
+      return "";
+    }
+    return `[${cleaned}]`;
+  });
+
+  // Clean trailing spaces before end of line
+  result = result.replace(/[ \t]+(?=\r?\n)/g, "");
+
+  parseDbml(result);
+  return result;
+}
+
+/**
+ * Reconnects an existing relationship to new endpoints/cardinality.
+ */
+export function reconnectRelationshipInSchema(
+  source: string,
+  oldParams: { sourceTable: string; sourceField: string; targetTable: string; targetField: string },
+  newParams: { sourceTable: string; sourceField: string; targetTable: string; targetField: string; type: ">" | "<" | "-" | "<>" }
+): string {
+  // Delete the old connection first
+  const cleanSource = deleteRelationshipFromSchema(
+    source,
+    oldParams.sourceTable,
+    oldParams.sourceField,
+    oldParams.targetTable,
+    oldParams.targetField
+  );
+
+  const sTbl = formatDbmlIdentifier(newParams.sourceTable);
+  const sFld = formatDbmlIdentifier(newParams.sourceField);
+  const tTbl = formatDbmlIdentifier(newParams.targetTable);
+  const tFld = formatDbmlIdentifier(newParams.targetField);
+  const refLine = `\nRef: ${sTbl}.${sFld} ${newParams.type} ${tTbl}.${tFld}\n`;
+  const result = cleanSource.trimEnd() + "\n" + refLine;
+
+  parseDbml(result);
+  return result;
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, GitBranch, Search, Table2, X } from "lucide-react";
+import { ChevronRight, GitBranch, Plus, Search, Table2, X } from "lucide-react";
 import { displayTableName, type DiagramSchema } from "@/lib/schema";
 
 interface ExplorerProps {
@@ -14,6 +14,7 @@ interface ExplorerProps {
   onRelationSelect: (id: string) => void;
   onClear: () => void;
   onClose: () => void;
+  onAddTable?: () => void;
 }
 
 export function Explorer(props: ExplorerProps) {
@@ -38,7 +39,23 @@ export function Explorer(props: ExplorerProps) {
     <label className="search-field"><Search size={15} /><input aria-label="Search tables and fields" placeholder={tab === "tables" ? "Find a table or field…" : "Find a relationship…"} value={query} onChange={(event) => setQuery(event.target.value)} />{query && <button onClick={() => setQuery("")} aria-label="Clear search"><X size={14} /></button>}</label>
     <div className="explorer-list" id="explorer-list" role="tabpanel" aria-labelledby={tab === "tables" ? "tables-tab" : "relations-tab"}>
       {tab === "tables" ? <>
-        <div className="list-section-label">DATABASE TABLES <span>{matches.length}</span></div>
+        <div className="list-section-label">
+          <div className="list-section-title-group">
+            <span>DATABASE TABLES</span>
+            {props.onAddTable && (
+              <button
+                className="explorer-add-table-btn"
+                onClick={props.onAddTable}
+                title="Create new table (visual creator)"
+                aria-label="Create new table"
+              >
+                <Plus size={11} />
+                <span>Table</span>
+              </button>
+            )}
+          </div>
+          <span className="list-section-count">{matches.length}</span>
+        </div>
         {matches.map((item) => <button className={`table-list-item ${table?.id === item.id ? "active" : ""}`} key={item.id} onClick={() => { props.onNavigate(item.id); props.onInspect(item.id); }} aria-label={`Go to ${displayTableName(item)}`}>
           <span className="table-color" style={{ background: item.color }} /><span className="table-list-name">{displayTableName(item)}</span><span className="list-count">{item.fields.length}</span><ChevronRight size={13} />
         </button>)}

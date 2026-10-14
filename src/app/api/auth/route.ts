@@ -1,56 +1,104 @@
-import db from "@/lib/db";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-
-export async function POST(req: Request) {
-  try {
-    const { username } = await req.json();
-    
-    // In a real app, verify password. For this local MVP, we'll just log them in if the user exists
-    const user = db.prepare("SELECT id, name, username, role FROM users WHERE username = ?").get(username) as any;
-    
-    if (!user) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
-
-    // Set a session cookie
-    const cookieStore = await cookies();
-    cookieStore.set("session_user_id", user.id, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 60 * 60 * 24 * 7, // 1 week
-      path: "/",
-    });
-
-    return NextResponse.json(user);
-  } catch (error) {
-    return NextResponse.json({ error: "Authentication failed" }, { status: 500 });
-  }
-}
+import {
+  findUserById,
+  findUserByUsernameOrEmail,
+  verifyPassword,
+  sanitizeUser,
+  signSession,
+  verifySession,
+  checkRateLimit,
+  resetRateLimit,
+} from "@/lib/auth";
 
 export async function GET() {
   try {
     const cookieStore = await cookies();
-    const userId = cookieStore.get("session_user_id")?.value;
+    const sessionToken = cookieStore.get("session_user_id")?.value;
 
-    if (!userId) {
+    if (!sessionToken) {
       return NextResponse.json({ user: null });
     }
 
-    const user = db.prepare("SELECT id, name, username, role FROM users WHERE id = ?").get(userId);
-    
+    const userId = verifySession(sessionToken);
+    if (!userId) {
+      // Invalid/tampered session — clear it
+      cookieStore.delete("session_user_id");
+      return NextResponse.json({ user: null });
+    }
+
+    const user = findUserById(userId);
     if (!user) {
+      // Clear orphaned session cookie if user does not exist in DB
+      cookieStore.delete("session_user_id");
       return NextResponse.json({ user: null });
     }
 
     return NextResponse.json({ user });
   } catch (error) {
+    console.error("GET /api/auth error:", error);
     return NextResponse.json({ error: "Failed to get session" }, { status: 500 });
   }
 }
 
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const { username, password } = body;
+
+    if (!username || !password) {
+      return NextResponse.json(
+        { error: "Username and password are required" },
+        { status: 400 }
+      );
+    }
+
+    // Rate limit check
+    const rateCheck = checkRateLimit(username.trim().toLowerCase());
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { error: `Too many login attempts. Try again in ${rateCheck.retryAfterSeconds} seconds.` },
+        { status: 429 }
+      );
+    }
+
+    const found = findUserByUsernameOrEmail(username);
+    if (!found) {
+      return NextResponse.json({ error: "Invalid username or password" }, { status: 401 });
+    }
+
+    const isValid = verifyPassword(password, found.password_hash);
+    if (!isValid) {
+      return NextResponse.json({ error: "Invalid username or password" }, { status: 401 });
+    }
+
+    // Successful login — reset rate limit
+    resetRateLimit(username.trim().toLowerCase());
+    const safeUser = sanitizeUser(found);
+
+    const cookieStore = await cookies();
+    cookieStore.set("session_user_id", signSession(safeUser.id), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 60 * 60 * 24 * 7,
+      path: "/",
+      sameSite: "lax",
+    });
+
+    return NextResponse.json(safeUser);
+  } catch (error) {
+    console.error("POST /api/auth error:", error);
+    return NextResponse.json({ error: "Authentication failed" }, { status: 500 });
+  }
+}
+
 export async function DELETE() {
-  const cookieStore = await cookies();
-  cookieStore.delete("session_user_id");
-  return NextResponse.json({ success: true });
+  try {
+    const cookieStore = await cookies();
+    cookieStore.delete("session_user_id");
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error("DELETE /api/auth error:", error);
+    return NextResponse.json({ error: "Failed to log out" }, { status: 500 });
+  }
 }

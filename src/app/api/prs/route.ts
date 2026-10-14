@@ -1,10 +1,17 @@
 import db from "@/lib/db";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { verifySession } from "@/lib/auth";
 import crypto from "crypto";
 
 export async function GET() {
   try {
+    const cookieStore = await cookies();
+    const userId = verifySession(cookieStore.get("session_user_id")?.value || "");
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
     const prs = db.prepare(`
       SELECT 
         pr.id,
@@ -42,7 +49,7 @@ export async function POST(req: Request) {
   try {
     const { sourceSchemaId, targetSchemaId, title, description, approverId, items } = await req.json();
     const cookieStore = await cookies();
-    const userId = cookieStore.get("session_user_id")?.value;
+    const userId = verifySession(cookieStore.get("session_user_id")?.value || "");
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized: Please log in first" }, { status: 401 });

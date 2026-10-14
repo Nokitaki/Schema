@@ -1,13 +1,18 @@
 import db from "@/lib/db";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { verifySession } from "@/lib/auth";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const resolvedParams = await params;
     const schemaId = resolvedParams.id;
     const cookieStore = await cookies();
-    const userId = cookieStore.get("session_user_id")?.value;
+    const userId = verifySession(cookieStore.get("session_user_id")?.value || "");
+
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required to access this schema" }, { status: 401 });
+    }
 
     const schema = db.prepare("SELECT * FROM schemas WHERE id = ?").get(schemaId) as any;
     
@@ -31,7 +36,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     const resolvedParams = await params;
     const schemaId = resolvedParams.id;
     const cookieStore = await cookies();
-    const userId = cookieStore.get("session_user_id")?.value;
+    const userId = verifySession(cookieStore.get("session_user_id")?.value || "");
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -64,10 +69,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const resolvedParams = await params;
     const schemaId = resolvedParams.id;
     const cookieStore = await cookies();
-    const userId = cookieStore.get("session_user_id")?.value;
-
+    const userId = verifySession(cookieStore.get("session_user_id")?.value || "");
     if (!userId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
     const schema = db.prepare("SELECT * FROM schemas WHERE id = ?").get(schemaId) as any;
@@ -89,6 +93,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const values: any[] = [];
 
     if (source_dbml !== undefined) {
+      if (typeof source_dbml !== "string" || !source_dbml.trim() || source_dbml.trim() === "undefined") {
+        return NextResponse.json({ error: "Invalid source_dbml content" }, { status: 400 });
+      }
       updates.push("source_dbml = ?");
       values.push(source_dbml);
     }

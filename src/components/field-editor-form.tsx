@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Check, KeyRound, Sparkles, X, Asterisk, Fingerprint, ArrowUp10, Link2 } from "lucide-react";
+import { useState, useEffect, useMemo } from "react";
+import { Check, KeyRound, Sparkles, X, Asterisk, Fingerprint, ArrowUp10, Link2, RotateCcw } from "lucide-react";
 import type { SchemaField, SchemaTable } from "@/lib/schema";
 import type { FieldInput, FieldRelationshipInput } from "@/lib/dbml-fields";
 
@@ -22,6 +22,22 @@ const COMMON_DATA_TYPES = [
   "json",
   "jsonb",
 ];
+
+interface FieldDraft {
+  name?: string;
+  type?: string;
+  primaryKey?: boolean;
+  notNull?: boolean;
+  unique?: boolean;
+  increment?: boolean;
+  defaultValue?: string;
+  note?: string;
+  hasRelationship?: boolean;
+  relType?: ">" | "<" | "-" | "<>";
+  targetTableName?: string;
+  targetFieldName?: string;
+  targetNotNull?: boolean;
+}
 
 interface FieldEditorFormProps {
   tableName: string;
@@ -45,34 +61,125 @@ export function FieldEditorForm({
   onCancel,
 }: FieldEditorFormProps) {
   const isEditing = Boolean(initialField);
+  const draftKey = `schema:draft:field:${tableName}`;
 
-  const [name, setName] = useState(initialField?.name || "");
-  const [type, setType] = useState(initialField?.type || "varchar(255)");
-  const [primaryKey, setPrimaryKey] = useState(initialField?.primaryKey || false);
-  const [notNull, setNotNull] = useState(initialField?.notNull || false);
-  const [unique, setUnique] = useState(initialField?.unique || false);
-  const [increment, setIncrement] = useState(initialField?.increment || false);
-  const [defaultValue, setDefaultValue] = useState(initialField?.defaultValue || "");
-  const [note, setNote] = useState(initialField?.note || "");
+  const initialDraft = useMemo<FieldDraft | null>(() => {
+    if (isEditing || typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem(draftKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as FieldDraft;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        (parsed.name || parsed.note || parsed.defaultValue || parsed.hasRelationship)
+      ) {
+        return parsed;
+      }
+    } catch {}
+    return null;
+  }, [draftKey, isEditing]);
+
+  const [hasRestoredDraft, setHasRestoredDraft] = useState(() => Boolean(initialDraft));
+
+  const [name, setName] = useState(() => initialDraft?.name ?? initialField?.name ?? "");
+  const [type, setType] = useState(() => initialDraft?.type ?? initialField?.type ?? "varchar(255)");
+  const [primaryKey, setPrimaryKey] = useState(() => initialDraft?.primaryKey ?? initialField?.primaryKey ?? false);
+  const [notNull, setNotNull] = useState(() => initialDraft?.notNull ?? initialField?.notNull ?? false);
+  const [unique, setUnique] = useState(() => initialDraft?.unique ?? initialField?.unique ?? false);
+  const [increment, setIncrement] = useState(() => initialDraft?.increment ?? initialField?.increment ?? false);
+  const [defaultValue, setDefaultValue] = useState(() => initialDraft?.defaultValue ?? initialField?.defaultValue ?? "");
+  const [note, setNote] = useState(() => initialDraft?.note ?? initialField?.note ?? "");
   const [error, setError] = useState<string | null>(null);
 
   // Foreign key reference state
-  const [hasRelationship, setHasRelationship] = useState(Boolean(initialRelationship));
+  const [hasRelationship, setHasRelationship] = useState(
+    () => initialDraft?.hasRelationship ?? Boolean(initialRelationship)
+  );
   const [relType, setRelType] = useState<">" | "<" | "-" | "<>">(
-    initialRelationship?.type || "-"
+    () => initialDraft?.relType ?? initialRelationship?.type ?? "-"
   );
   const [targetTableName, setTargetTableName] = useState<string>(
-    initialRelationship?.targetTable || ""
+    () => initialDraft?.targetTableName ?? initialRelationship?.targetTable ?? ""
   );
   const [targetFieldName, setTargetFieldName] = useState<string>(
-    initialRelationship?.targetField || ""
+    () => initialDraft?.targetFieldName ?? initialRelationship?.targetField ?? ""
   );
   const [targetNotNull, setTargetNotNull] = useState<boolean>(() => {
+    if (initialDraft?.targetNotNull !== undefined) {
+      return initialDraft.targetNotNull;
+    }
     if (initialRelationship?.targetOptional !== undefined) {
       return !initialRelationship.targetOptional;
     }
     return true; // Default target is mandatory
   });
+
+  // Automatically sync uncommitted draft to sessionStorage on changes
+  useEffect(() => {
+    if (isEditing || typeof window === "undefined") return;
+    if (!name && !note && !defaultValue && !hasRelationship && type === "varchar(255)") {
+      try {
+        sessionStorage.removeItem(draftKey);
+      } catch {}
+      return;
+    }
+    try {
+      const draft: FieldDraft = {
+        name,
+        type,
+        primaryKey,
+        notNull,
+        unique,
+        increment,
+        defaultValue,
+        note,
+        hasRelationship,
+        relType,
+        targetTableName,
+        targetFieldName,
+        targetNotNull,
+      };
+      sessionStorage.setItem(draftKey, JSON.stringify(draft));
+    } catch {}
+  }, [
+    isEditing,
+    draftKey,
+    name,
+    type,
+    primaryKey,
+    notNull,
+    unique,
+    increment,
+    defaultValue,
+    note,
+    hasRelationship,
+    relType,
+    targetTableName,
+    targetFieldName,
+    targetNotNull,
+  ]);
+
+  const handleDiscardDraft = () => {
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch {}
+    setName("");
+    setType("varchar(255)");
+    setPrimaryKey(false);
+    setNotNull(false);
+    setUnique(false);
+    setIncrement(false);
+    setDefaultValue("");
+    setNote("");
+    setHasRelationship(false);
+    setRelType("-");
+    setTargetTableName("");
+    setTargetFieldName("");
+    setTargetNotNull(true);
+    setHasRestoredDraft(false);
+    setError(null);
+  };
 
   const selectedTargetTable = tables.find(
     (t) => t.name.toLowerCase() === targetTableName.toLowerCase()
@@ -173,6 +280,10 @@ export function FieldEditorForm({
     }
 
     setError(null);
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch {}
+    setHasRestoredDraft(false);
     onSave({
       name: cleanName,
       type: cleanType,
@@ -210,6 +321,23 @@ export function FieldEditorForm({
           <X size={14} />
         </button>
       </div>
+
+      {hasRestoredDraft && (
+        <div className="field-draft-banner">
+          <div className="field-draft-info">
+            <Sparkles size={13} className="field-draft-icon" />
+            <span>Restored uncommitted draft</span>
+          </div>
+          <button
+            type="button"
+            className="field-draft-discard-btn"
+            onClick={handleDiscardDraft}
+            title="Discard draft and reset fields"
+          >
+            Discard
+          </button>
+        </div>
+      )}
 
       {error && <div className="field-editor-error">{error}</div>}
 

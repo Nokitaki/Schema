@@ -24,6 +24,9 @@ yarn-error.log*
 .env*
 !.env.example
 
+# Data files (contains user credentials)
+.data/
+
 # OS files
 .DS_Store
 Thumbs.db

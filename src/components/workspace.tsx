@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { ArrowDownToLine, Check, ChevronRight, CircleHelp, Code2, Eye, EyeOff, FileCode2, FolderOpen, GitBranch, GitPullRequest, LayoutGrid, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal, Table2, Upload, X, Pencil, Lock, Unlock, Pin, PinOff, Link2, Unlink, Layers, KeyRound } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, CircleHelp, Code2, Eye, EyeOff, FileCode2, FolderOpen, GitBranch, GitPullRequest, LayoutGrid, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal, Table2, Upload, X, Pencil, Lock, Unlock, Pin, PinOff, Link2, Unlink, Layers, KeyRound, Undo2, Redo2, Plus, History } from "lucide-react";
 import { Diagram, motionDuration, type DiagramInstance } from "./diagram";
 import { DetailsCard } from "./details-card";
 import { Explorer } from "./explorer";
@@ -12,12 +12,16 @@ import { TopNav } from "./top-nav";
 import { Dashboard } from "./dashboard";
 import { CreatePRDialog } from "./create-pr-dialog";
 import { SchemaSearch } from "./schema-search";
+import { TableEditorModal } from "./table-editor-modal";
+import { VersionHistoryDialog } from "./version-history-dialog";
+import { AuthModal } from "./auth-modal";
+import { ChangePasswordModal } from "./change-password-modal";
 import { layoutSchema } from "@/lib/layout";
 import { SAMPLE_NAME, SAMPLE_SOURCE } from "@/lib/sample";
 import { decodeWorkspace, INITIAL_WORKSPACE, STORAGE_KEY, type SavedWorkspace } from "@/lib/storage";
-import { MAX_SOURCE_BYTES, TABLE_WIDTH, tableHeight, getLinkedTableIds, getTableVisibleFields, type DiagramSchema, type ParseError, type ParseResult, type Positions, type ViewerSettings, type TableDisplayMode } from "@/lib/schema";
-import { updateTableHeaderColor } from "@/lib/parse-dbml";
-import { addFieldToTable, updateFieldInTable, deleteFieldFromTable, type FieldInput } from "@/lib/dbml-fields";
+import { MAX_SOURCE_BYTES, TABLE_WIDTH, tableHeight, getLinkedTableIds, getTableVisibleFields, DEFAULT_SETTINGS, type DiagramSchema, type ParseError, type ParseResult, type Positions, type ViewerSettings, type TableDisplayMode, type SchemaRelation, type SchemaTable } from "@/lib/schema";
+import { updateTableHeaderColor, parseDbml } from "@/lib/parse-dbml";
+import { addFieldToTable, updateFieldInTable, deleteFieldFromTable, addTableToSchema, deleteTableFromSchema, deleteRelationshipFromSchema, reconnectRelationshipInSchema, type FieldInput, type TableInput } from "@/lib/dbml-fields";
 
 const SourceEditor = dynamic(() => import("./source-editor"), { ssr: false, loading: () => <div className="source-panel panel-loading">Loading editor…</div> });
 const EMPTY_SCHEMA: DiagramSchema = { tables: [], relations: [] };
@@ -28,6 +32,10 @@ export function Workspace() {
   const [currentSchema, setCurrentSchema] = useState<any>(null);
   const [remarks, setRemarks] = useState<Record<string, string>>({});
   const [currentUser, setCurrentUser] = useState<any>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
+  const [authModalPrompt, setAuthModalPrompt] = useState<string | undefined>(undefined);
   const [document, setDocument] = useState<SavedWorkspace>(INITIAL_WORKSPACE);
   const [schema, setSchema] = useState<DiagramSchema>(EMPTY_SCHEMA);
   const [busy, setBusy] = useState(true);
@@ -35,6 +43,12 @@ export function Workspace() {
   const [error, setError] = useState<ParseError | null>(null);
   const [storageWarning, setStorageWarning] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
+  const [editorMode, setEditorMode] = useState<"docked" | "modal">(() => {
+    if (typeof window !== "undefined") {
+      return (localStorage.getItem("schema:editorMode") as "docked" | "modal") || "docked";
+    }
+    return "docked";
+  });
   const [showExplorer, setShowExplorer] = useState(true);
   const [mobileExplorer, setMobileExplorer] = useState(false);
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
@@ -47,17 +61,51 @@ export function Workspace() {
   const [status, setStatus] = useState("Opening your workspace…");
   const [showSearch, setShowSearch] = useState(false);
   const [isAddingField, setIsAddingField] = useState(false);
+  const [isCardFormActive, setIsCardFormActive] = useState(false);
+  const [showAddTableModal, setShowAddTableModal] = useState(false);
+  const [undoStack, setUndoStack] = useState<Array<{ source: string; description: string }>>([]);
+  const [redoStack, setRedoStack] = useState<Array<{ source: string; description: string }>>([]);
   const [dashboardTab, setDashboardTab] = useState<"schemas" | "prs">("schemas");
+  const [toolbarPage, setToolbarPage] = useState(0);
   const [draggingFile, setDraggingFile] = useState(false);
+  const [showVersionHistory, setShowVersionHistory] = useState(false);
+  const [versionTrigger, setVersionTrigger] = useState(0);
+  const [latestVersion, setLatestVersion] = useState<{ number: number; name: string | null } | null>(null);
+  const [isSavingVersion, setIsSavingVersion] = useState(false);
   const diagram = useRef<DiagramInstance | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const settingsDialog = useRef<HTMLDialogElement>(null);
   const helpDialog = useRef<HTMLDialogElement>(null);
   const prDialog = useRef<HTMLDialogElement>(null);
+  const versionHistoryDialog = useRef<HTMLDialogElement>(null);
   const abortRequest = useRef<AbortController | null>(null);
   const latestDocument = useRef(document);
+  const savePositionsTimeout = useRef<NodeJS.Timeout | null>(null);
+  const saveSettingsTimeout = useRef<NodeJS.Timeout | null>(null);
   const dragDepth = useRef(0);
   const dirty = document.source !== document.appliedSource;
+
+  const [userPreferences, setUserPreferences] = useState<{
+    settings: Record<string, any>;
+    table_colors: Record<string, Record<string, string>>;
+    layout_positions: Record<string, Record<string, { x: number; y: number }>>;
+  }>({ settings: {}, table_colors: {}, layout_positions: {} });
+  const userPreferencesRef = useRef(userPreferences);
+  userPreferencesRef.current = userPreferences;
+
+  const applyPersonalColorsToTables = useCallback(
+    (tables: SchemaTable[], schemaKey?: string, colorsMap?: Record<string, Record<string, string>>) => {
+      const key = schemaKey || currentSchema?.id || latestDocument.current.name;
+      const map = colorsMap || userPreferencesRef.current.table_colors;
+      const schemaColors = map?.[key] || {};
+      if (Object.keys(schemaColors).length === 0) return tables;
+      return tables.map((t) => {
+        const custom = schemaColors[t.name] || schemaColors[t.id];
+        return custom ? { ...t, color: custom } : t;
+      });
+    },
+    [currentSchema?.id]
+  );
 
   const fitDiagram = useCallback(() => {
     requestAnimationFrame(() => requestAnimationFrame(() => void diagram.current?.fitView({ padding: 0.18, maxZoom: 1, duration: motionDuration() })));
@@ -82,7 +130,8 @@ export function Workspace() {
       const existing = options.positions ?? latestDocument.current.positions;
       const layout = layoutSchema(result.schema, settings.showNotes, settings.pinnedTables, existing);
       const positions = Object.fromEntries(result.schema.tables.map((table) => [table.id, existing[table.id] ?? layout[table.id]]));
-      setSchema(result.schema);
+      const tablesWithColors = applyPersonalColorsToTables(result.schema.tables, options.name || currentSchema?.id);
+      setSchema({ ...result.schema, tables: tablesWithColors });
       setDocument((current) => ({
         ...current,
         appliedSource: source,
@@ -99,7 +148,204 @@ export function Workspace() {
         setError({ message }); setShowEditor(true); setStatus("Couldn’t update the diagram.");
       }
     } finally { if (!controller.signal.aborted) setBusy(false); }
-  }, [fitDiagram]);
+  }, [fitDiagram, applyPersonalColorsToTables, currentSchema?.id]);
+
+  const persistUserSettingsToDb = useCallback(
+    (nextSettings: Partial<ViewerSettings> & Record<string, any>) => {
+      if (saveSettingsTimeout.current) clearTimeout(saveSettingsTimeout.current);
+      saveSettingsTimeout.current = setTimeout(() => {
+        void fetch("/api/user-preferences", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user_id: currentUser?.id,
+            settings: nextSettings,
+          }),
+        });
+      }, 500);
+    },
+    [currentUser?.id]
+  );
+
+  const loadUserPreferences = useCallback(
+    async (userId?: string) => {
+      try {
+        const res = await fetch(`/api/user-preferences${userId ? `?user_id=${userId}` : ""}`);
+        const data = await res.json();
+        if (data && !data.error) {
+          const loadedSettings = data.settings || {};
+          const loadedColors = data.table_colors || {};
+          const loadedPositions = data.layout_positions || {};
+          setUserPreferences({
+            settings: loadedSettings,
+            table_colors: loadedColors,
+            layout_positions: loadedPositions,
+          });
+          userPreferencesRef.current = {
+            settings: loadedSettings,
+            table_colors: loadedColors,
+            layout_positions: loadedPositions,
+          };
+
+          const activeSchemaKey = currentSchema?.id || document.name;
+          const personalPositions = loadedPositions[activeSchemaKey] || (currentSchema?.name ? loadedPositions[currentSchema.name] : undefined);
+
+          let resolvedPositions: Positions | null = null;
+          if (personalPositions && Object.keys(personalPositions).length > 0) {
+            resolvedPositions = personalPositions;
+          } else if (currentSchema?.layout_positions) {
+            try {
+              const parsed = typeof currentSchema.layout_positions === "string"
+                ? JSON.parse(currentSchema.layout_positions)
+                : currentSchema.layout_positions;
+              if (parsed && Object.keys(parsed).length > 0) {
+                resolvedPositions = parsed;
+              }
+            } catch {}
+          }
+
+          setDocument((doc) => ({
+            ...doc,
+            settings: {
+              ...doc.settings,
+              ...loadedSettings,
+            },
+            ...(resolvedPositions ? { positions: resolvedPositions } : {}),
+          }));
+          if (resolvedPositions) {
+            latestDocument.current = {
+              ...latestDocument.current,
+              positions: resolvedPositions,
+            };
+          }
+          if (typeof loadedSettings.showDetails === "boolean") {
+            setShowDetails(loadedSettings.showDetails);
+          }
+          if (loadedSettings.editorMode) {
+            setEditorMode(loadedSettings.editorMode);
+          }
+
+          setSchema((prev) => {
+            if (!prev.tables || prev.tables.length === 0) return prev;
+            const updated = applyPersonalColorsToTables(prev.tables, currentSchema?.id, loadedColors);
+            return { ...prev, tables: updated };
+          });
+
+          return data;
+        }
+      } catch (err) {
+        console.error("Failed to load user preferences:", err);
+      }
+      return null;
+    },
+    [applyPersonalColorsToTables, currentSchema?.id]
+  );
+
+  const loadSchemaById = useCallback(
+    async (id: string, options: { skipConfirm?: boolean } = {}) => {
+      if (!options.skipConfirm && dirty && !window.confirm("Replace your unapplied DBML changes with this schema?")) return;
+      try {
+        setBusy(true);
+        const response = await fetch(`/api/schemas/${id}`);
+        const schemaData = await response.json();
+        if (schemaData.error) throw new Error(schemaData.error);
+
+        const remarksRes = await fetch(`/api/schemas/${id}/remarks`);
+        const remarksData = await remarksRes.json();
+        const remarksMap: Record<string, string> = {};
+        if (Array.isArray(remarksData)) {
+          remarksData.forEach((r: any) => {
+            remarksMap[r.target_name] = r.remark_text;
+          });
+        }
+
+        let schemaPinned: Record<string, boolean> = {};
+        try {
+          if (schemaData.pinned_tables) {
+            schemaPinned = typeof schemaData.pinned_tables === "string" ? JSON.parse(schemaData.pinned_tables) : schemaData.pinned_tables;
+          } else {
+            const local = localStorage.getItem(`schema:pinned:${id}`) || localStorage.getItem(`schema:pinned:${schemaData.name}`);
+            if (local) schemaPinned = JSON.parse(local);
+          }
+        } catch {}
+
+        let schemaPositions: Positions = {};
+        let userPersonalPositions =
+          userPreferencesRef.current.layout_positions?.[id] ||
+          userPreferencesRef.current.layout_positions?.[schemaData.name];
+
+        if (!userPersonalPositions) {
+          try {
+            const prefRes = await fetch(`/api/user-preferences${currentUser?.id ? `?user_id=${currentUser.id}` : ""}`);
+            const prefData = await prefRes.json();
+            if (prefData && prefData.layout_positions) {
+              userPreferencesRef.current.layout_positions = prefData.layout_positions;
+              userPersonalPositions = prefData.layout_positions[id] || prefData.layout_positions[schemaData.name];
+            }
+          } catch {}
+        }
+
+        if (userPersonalPositions && Object.keys(userPersonalPositions).length > 0) {
+          schemaPositions = userPersonalPositions;
+        } else {
+          try {
+            if (schemaData.layout_positions && schemaData.layout_positions !== "{}" && schemaData.layout_positions !== "null") {
+              schemaPositions = typeof schemaData.layout_positions === "string" ? JSON.parse(schemaData.layout_positions) : schemaData.layout_positions;
+            }
+          } catch {}
+          if (!schemaPositions || Object.keys(schemaPositions).length === 0) {
+            try {
+              const local = localStorage.getItem(`schema:positions:${id}`) || localStorage.getItem(`schema:positions:${schemaData.name}`);
+              if (local) schemaPositions = JSON.parse(local);
+            } catch {}
+          }
+        }
+
+        setCurrentSchema(schemaData);
+        setRemarks(remarksMap);
+
+        // Fetch latest version checkpoint info for cloud status pill
+        void fetch(`/api/schemas/${id}/versions`)
+          .then((r) => r.json())
+          .then((vData) => {
+            if (vData.versions && vData.versions.length > 0) {
+              const top = vData.versions[0];
+              setLatestVersion({ number: top.version_number, name: top.name });
+            } else {
+              setLatestVersion(null);
+            }
+          })
+          .catch(() => {});
+
+        const hasSavedPositions = Object.keys(schemaPositions).length > 0;
+        setDocument((current) => ({
+          ...current,
+          source: schemaData.source_dbml,
+          name: schemaData.name,
+          positions: schemaPositions,
+          settings: { ...current.settings, pinnedTables: schemaPinned },
+        }));
+        await applySource(schemaData.source_dbml, {
+          name: schemaData.name,
+          positions: schemaPositions,
+          settings: { ...latestDocument.current.settings, pinnedTables: schemaPinned },
+          fit: !hasSavedPositions,
+        });
+        setStatus(`Loaded schema: ${schemaData.name}`);
+        setViewMode("diagram");
+        setReady(true);
+        try {
+          localStorage.setItem("schema:activeSchemaId", id);
+          localStorage.setItem("schema:viewMode", "diagram");
+        } catch {}
+      } catch (err: any) {
+        setStatus("Couldn’t load that schema. Please try again.");
+        setBusy(false);
+        throw err;
+      }
+    },
+    [dirty, applySource]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -107,6 +353,20 @@ export function Workspace() {
       // Defer initialization until the client is mounted, keeping the server render deterministic.
       await Promise.resolve();
       if (cancelled) return;
+
+      const storedActiveId = typeof window !== "undefined" ? localStorage.getItem("schema:activeSchemaId") : null;
+      const storedViewMode = typeof window !== "undefined" ? localStorage.getItem("schema:viewMode") : null;
+
+      if (storedActiveId && storedViewMode === "diagram") {
+        try {
+          await loadSchemaById(storedActiveId, { skipConfirm: true });
+          if (!cancelled) setReady(true);
+          return;
+        } catch {
+          // Fallback to local workspace if active schema cannot be fetched
+        }
+      }
+
       let saved = INITIAL_WORKSPACE;
       try { saved = decodeWorkspace(localStorage.getItem(STORAGE_KEY)); }
       catch { setStorageWarning(true); }
@@ -143,7 +403,7 @@ export function Workspace() {
     }
     void openWorkspace();
     return () => { cancelled = true; abortRequest.current?.abort(); };
-  }, [applySource]);
+  }, [applySource, loadSchemaById]);
 
   useEffect(() => {
     latestDocument.current = document;
@@ -233,7 +493,15 @@ export function Workspace() {
     setStatus(`Centered ${node.data.table.name}${fieldName ? ` (${fieldName})` : ""} at ${latestDocument.current.settings.jumpZoom}% zoom.`);
   }, []);
   const selectRelation = useCallback((id: string) => { setSelectedRelation(id); setSelectedTable(null); setSelectedField(null); }, []);
-  const clearSelection = useCallback(() => { setSelectedTable(null); setSelectedField(null); setSelectedRelation(null); }, []);
+  const clearSelection = useCallback(() => {
+    if (isAddingField || isCardFormActive) {
+      // Protect active field/relation editor form from accidental canvas pane misclick
+      return;
+    }
+    setSelectedTable(null);
+    setSelectedField(null);
+    setSelectedRelation(null);
+  }, [isAddingField, isCardFormActive]);
   const toggleDetails = useCallback(() => {
     setShowDetails((current) => {
       const next = !current;
@@ -247,10 +515,11 @@ export function Workspace() {
       try {
         localStorage.setItem("schema:showDetails", JSON.stringify(next));
       } catch {}
+      persistUserSettingsToDb({ showDetails: next });
       setStatus(next ? "Table & field details enabled." : "Table & field details disabled.");
       return next;
     });
-  }, [selectedTable, selectedRelation, schema.tables]);
+  }, [selectedTable, selectedRelation, schema.tables, persistUserSettingsToDb]);
   const togglePinTable = useCallback((tableId: string) => {
     let nextPinned: Record<string, boolean> = {};
     setDocument((current) => {
@@ -321,10 +590,11 @@ export function Workspace() {
       try {
         localStorage.setItem("schema:hideUnlinked", JSON.stringify(next));
       } catch {}
+      persistUserSettingsToDb({ hideUnlinked: next });
       setStatus(next ? "Hiding tables with no relationships." : "Showing all tables.");
       return { ...current, settings: nextSettings };
     });
-  }, []);
+  }, [persistUserSettingsToDb]);
 
   const cycleDisplayMode = useCallback(() => {
     setDocument((current) => {
@@ -335,6 +605,7 @@ export function Workspace() {
       try {
         localStorage.setItem("schema:tableDisplayMode", JSON.stringify(nextMode));
       } catch {}
+      persistUserSettingsToDb({ tableDisplayMode: nextMode });
       const label =
         nextMode === "keys"
           ? "Key(s) only"
@@ -344,110 +615,639 @@ export function Workspace() {
       setStatus(`Table view changed to: ${label}.`);
       return { ...current, settings: nextSettings };
     });
-  }, []);
+  }, [persistUserSettingsToDb]);
 
   const linkedTableIds = useMemo(() => getLinkedTableIds(schema.relations), [schema.relations]);
   const unlinkedCount = useMemo(() => {
     return schema.tables.filter((t) => !linkedTableIds.has(t.id)).length;
   }, [schema.tables, linkedTableIds]);
 
-  const changePositions = useCallback((positions: Positions) => {
-    setDocument((current) => ({ ...current, positions }));
-    const schemaKey = currentSchema?.id || document.name;
-    try {
-      localStorage.setItem(`schema:positions:${schemaKey}`, JSON.stringify(positions));
-    } catch {}
-  }, [currentSchema?.id, document.name]);
-  const changeSettings = useCallback((settings: ViewerSettings) => {
-    setDocument((current) => ({ ...current, settings }));
-    if (typeof settings.showDetails === "boolean") {
-      setShowDetails(settings.showDetails);
+  const persistPositionsToDb = useCallback(
+    (positionsToSave: Positions) => {
+      const schemaKey = currentSchema?.id || document.name;
       try {
-        localStorage.setItem("schema:showDetails", JSON.stringify(settings.showDetails));
+        localStorage.setItem(`schema:positions:${schemaKey}`, JSON.stringify(positionsToSave));
+      } catch {}
+
+      // Update in-memory userPreferences
+      setUserPreferences((prev) => {
+        const nextLayout = { ...(prev.layout_positions || {}) };
+        nextLayout[schemaKey] = positionsToSave;
+        userPreferencesRef.current = { ...prev, layout_positions: nextLayout };
+        return { ...prev, layout_positions: nextLayout };
+      });
+
+      // Persist to user_preferences in SQLite (persistent per user preference)
+      setIsSavingVersion(true);
+      void fetch("/api/user-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_id: currentUser?.id,
+          layout_positions: {
+            [schemaKey]: positionsToSave,
+          },
+        }),
+      }).finally(() => {
+        setIsSavingVersion(false);
+      });
+
+      // If viewing a user fork (is_source_of_truth === 0), also update fork schema row
+      if (currentSchema?.id && currentSchema.is_source_of_truth === 0) {
+        void fetch(`/api/schemas/${currentSchema.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            layout_positions: JSON.stringify(positionsToSave),
+          }),
+        }).catch(() => {});
+      }
+    },
+    [currentSchema?.id, currentSchema?.is_source_of_truth, document.name, currentUser?.id]
+  );
+
+  const changePositions = useCallback(
+    (positions: Positions) => {
+      setDocument((current) => ({ ...current, positions }));
+      latestDocument.current = { ...latestDocument.current, positions };
+      const schemaKey = currentSchema?.id || document.name;
+      try {
+        localStorage.setItem(`schema:positions:${schemaKey}`, JSON.stringify(positions));
+      } catch {}
+
+      // Debounced DB persistence (e.g. 600ms after last drag/keyboard change)
+      if (savePositionsTimeout.current) clearTimeout(savePositionsTimeout.current);
+      savePositionsTimeout.current = setTimeout(() => {
+        persistPositionsToDb(positions);
+      }, 600);
+    },
+    [currentSchema?.id, document.name, persistPositionsToDb]
+  );
+
+  const handleNodeDragStop = useCallback(() => {
+    if (savePositionsTimeout.current) clearTimeout(savePositionsTimeout.current);
+    persistPositionsToDb(latestDocument.current.positions);
+  }, [persistPositionsToDb]);
+
+  const changeSettings = useCallback(
+    (settings: ViewerSettings) => {
+      setDocument((current) => ({ ...current, settings }));
+      if (typeof settings.showDetails === "boolean") {
+        setShowDetails(settings.showDetails);
+        try {
+          localStorage.setItem("schema:showDetails", JSON.stringify(settings.showDetails));
+        } catch {}
+      }
+      persistUserSettingsToDb(settings);
+    },
+    [persistUserSettingsToDb]
+  );
+
+  const handleResetAllPreferences = useCallback(async () => {
+    if (!window.confirm("Reset all your diagram settings to system defaults?")) return;
+    try {
+      const res = await fetch(`/api/user-preferences?user_id=${currentUser?.id || ""}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        let canonicalPositions: Positions = {};
+        if (currentSchema?.layout_positions) {
+          try {
+            canonicalPositions = typeof currentSchema.layout_positions === "string"
+              ? JSON.parse(currentSchema.layout_positions)
+              : currentSchema.layout_positions;
+          } catch {}
+        }
+        setUserPreferences({
+          settings: {},
+          table_colors: {},
+          layout_positions: {},
+        });
+        userPreferencesRef.current = {
+          settings: {},
+          table_colors: {},
+          layout_positions: {},
+        };
+        setDocument((doc) => ({
+          ...doc,
+          settings: { ...DEFAULT_SETTINGS },
+          ...(Object.keys(canonicalPositions).length > 0 ? { positions: canonicalPositions } : {}),
+        }));
+        if (Object.keys(canonicalPositions).length > 0) {
+          latestDocument.current.positions = canonicalPositions;
+        }
+        setShowDetails(DEFAULT_SETTINGS.showDetails ?? true);
+        setStatus("Reset all diagram viewer preferences to system defaults.");
+      }
+    } catch {
+      setStatus("Could not reset preferences.");
+    }
+  }, [currentUser?.id, currentSchema?.layout_positions]);
+  // Real-time broadcast channel to react to version creations across tabs
+  useEffect(() => {
+    if (typeof window === "undefined" || !("BroadcastChannel" in window) || !currentSchema?.id) return;
+    const bc = new BroadcastChannel("schema_version_events");
+    bc.onmessage = (event) => {
+      if (event.data?.schemaId === currentSchema.id) {
+        if (event.data?.type === "VERSIONS_RESET" && event.data?.version) {
+          const v = event.data.version;
+          setLatestVersion({ number: v.version_number, name: v.name });
+          setVersionTrigger((prev) => prev + 1);
+          setStatus("All schema backups were reset to baseline.");
+        } else if (event.data?.version) {
+          const v = event.data.version;
+          setLatestVersion({ number: v.version_number, name: v.name });
+          setVersionTrigger((prev) => prev + 1);
+        }
+      }
+    };
+    return () => {
+      bc.close();
+    };
+  }, [currentSchema?.id]);
+
+  const recordVersionSnapshot = useCallback(
+    async (
+      description: string,
+      source: string,
+      isManual: boolean = false,
+      name?: string | null
+    ) => {
+      if (!currentSchema?.id) return;
+      setIsSavingVersion(true);
+      try {
+        const res = await fetch(`/api/schemas/${currentSchema.id}/versions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: name || null,
+            description,
+            source_dbml: source,
+            layout_positions: JSON.stringify(latestDocument.current.positions || {}),
+            pinned_tables: JSON.stringify(latestDocument.current.settings.pinnedTables || {}),
+            is_manual: isManual,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.version) {
+            setLatestVersion({
+              number: data.version.version_number,
+              name: data.version.name,
+            });
+            setVersionTrigger((v) => v + 1);
+            if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+              try {
+                const bc = new BroadcastChannel("schema_version_events");
+                bc.postMessage({ type: "VERSION_CREATED", schemaId: currentSchema.id, version: data.version });
+                bc.close();
+              } catch {}
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to record version snapshot:", err);
+      } finally {
+        setIsSavingVersion(false);
+      }
+    },
+    [currentSchema?.id]
+  );
+
+  const handleOpenHistory = useCallback(() => {
+    setShowVersionHistory(true);
+    setVersionTrigger((v) => v + 1);
+    versionHistoryDialog.current?.showModal();
+  }, []);
+
+  const mutateSource = useCallback(
+    async (nextSource: string, description: string) => {
+      const currentSource = document.source;
+      setUndoStack((prev) => [...prev.slice(-49), { source: currentSource, description }]);
+      setRedoStack([]); // reset redo stack on new modification
+
+      setDocument((current) => ({ ...current, source: nextSource }));
+      await applySource(nextSource, { fit: false });
+
+      if (currentSchema?.id) {
+        setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: nextSource } : null));
+        try {
+          await fetch(`/api/schemas/${currentSchema.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source_dbml: nextSource }),
+          });
+
+          // Record auto-version checkpoint in background with real-time reactive trigger
+          void recordVersionSnapshot(description, nextSource, false);
+        } catch {}
+      }
+    },
+    [document.source, applySource, currentSchema, recordVersionSnapshot]
+  );
+
+  const handleRestoreVersion = useCallback(
+    async (restored: {
+      source_dbml: string;
+      layout_positions: any;
+      pinned_tables: any;
+      version_number: number;
+      version_name: string | null;
+    }) => {
+      setDocument((current) => ({
+        ...current,
+        source: restored.source_dbml,
+        positions: restored.layout_positions || {},
+        settings: { ...current.settings, pinnedTables: restored.pinned_tables || {} },
+      }));
+
+      await applySource(restored.source_dbml, {
+        positions: restored.layout_positions || {},
+        settings: { ...latestDocument.current.settings, pinnedTables: restored.pinned_tables || {} },
+        fit: true,
+      });
+
+      if (currentSchema) {
+        setCurrentSchema((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                source_dbml: restored.source_dbml,
+                layout_positions: JSON.stringify(restored.layout_positions || {}),
+                pinned_tables: JSON.stringify(restored.pinned_tables || {}),
+              }
+            : null
+        );
+      }
+
+      setLatestVersion({
+        number: restored.version_number,
+        name: restored.version_name,
+      });
+      setVersionTrigger((v) => v + 1);
+
+      setStatus(
+        `Restored schema to version #${restored.version_number}${
+          restored.version_name ? ` (${restored.version_name})` : ""
+        }.`
+      );
+    },
+    [applySource, currentSchema]
+  );
+
+  const handleUndo = useCallback(async () => {
+    if (undoStack.length === 0) return;
+    const lastEntry = undoStack[undoStack.length - 1];
+    const newUndo = undoStack.slice(0, -1);
+    const currentSource = document.source;
+
+    setUndoStack(newUndo);
+    setRedoStack((prev) => [...prev, { source: currentSource, description: lastEntry.description }]);
+
+    setDocument((current) => ({ ...current, source: lastEntry.source }));
+    await applySource(lastEntry.source, { fit: false });
+
+    if (currentSchema?.id) {
+      setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: lastEntry.source } : null));
+      try {
+        await fetch(`/api/schemas/${currentSchema.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source_dbml: lastEntry.source }),
+        });
       } catch {}
     }
-  }, []);
-  const changeTableColor = useCallback((tableId: string, newColor: string) => {
-    const table = schema.tables.find((t) => t.id === tableId);
-    if (!table) return;
-    setSchema((current) => ({
-      ...current,
-      tables: current.tables.map((t) => (t.id === tableId ? { ...t, color: newColor.toLowerCase() } : t)),
-    }));
-    setDocument((current) => {
-      const nextSource = updateTableHeaderColor(current.source, table.name, newColor);
-      const nextApplied = updateTableHeaderColor(current.appliedSource, table.name, newColor);
-      return { ...current, source: nextSource, appliedSource: nextApplied };
-    });
-    setStatus(`Updated ${table.name} header color to ${newColor.toUpperCase()}.`);
-  }, [schema.tables]);
+    setStatus(`Undid: ${lastEntry.description}`);
+  }, [undoStack, document.source, applySource, currentSchema]);
 
-  const handleAddField = useCallback(async (tableId: string, fieldData: FieldInput) => {
-    const table = schema.tables.find((t) => t.id === tableId);
-    if (!table) return;
-    try {
-      const nextSource = addFieldToTable(document.source, table.name, fieldData);
-      setDocument((current) => ({ ...current, source: nextSource }));
-      await applySource(nextSource, { fit: false });
-      if (currentSchema?.owner_id === currentUser?.id) {
+  const handleRedo = useCallback(async () => {
+    if (redoStack.length === 0) return;
+    const nextEntry = redoStack[redoStack.length - 1];
+    const newRedo = redoStack.slice(0, -1);
+    const currentSource = document.source;
+
+    setRedoStack(newRedo);
+    setUndoStack((prev) => [...prev, { source: currentSource, description: nextEntry.description }]);
+
+    setDocument((current) => ({ ...current, source: nextEntry.source }));
+    await applySource(nextEntry.source, { fit: false });
+
+    if (currentSchema?.id) {
+      setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: nextEntry.source } : null));
+      try {
         await fetch(`/api/schemas/${currentSchema.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source_dbml: nextSource })
+          body: JSON.stringify({ source_dbml: nextEntry.source }),
         });
-      }
-      setSelectedTable(tableId);
-      setSelectedField(fieldData.name);
-      setIsAddingField(false);
-      setStatus(`Added field "${fieldData.name}" to "${table.name}".`);
-    } catch (err: any) {
-      setStatus(`Failed to add field: ${err.message}`);
+      } catch {}
     }
-  }, [schema.tables, document.source, applySource, currentSchema, currentUser]);
+    setStatus(`Redid: ${nextEntry.description}`);
+  }, [redoStack, document.source, applySource, currentSchema]);
 
-  const handleUpdateField = useCallback(async (tableId: string, oldFieldName: string, fieldData: FieldInput) => {
-    const table = schema.tables.find((t) => t.id === tableId);
-    if (!table) return;
-    try {
-      const nextSource = updateFieldInTable(document.source, table.name, oldFieldName, fieldData);
-      setDocument((current) => ({ ...current, source: nextSource }));
-      await applySource(nextSource, { fit: false });
-      if (currentSchema?.owner_id === currentUser?.id) {
-        await fetch(`/api/schemas/${currentSchema.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source_dbml: nextSource })
-        });
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const activeEl = window.document.activeElement;
+      if (
+        activeEl &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          (activeEl as HTMLElement).isContentEditable ||
+          activeEl.closest(".monaco-editor"))
+      ) {
+        return;
       }
-      setSelectedTable(tableId);
-      setSelectedField(fieldData.name);
-      setStatus(`Updated field "${fieldData.name}" in "${table.name}".`);
-    } catch (err: any) {
-      setStatus(`Failed to update field: ${err.message}`);
-    }
-  }, [schema.tables, document.source, applySource, currentSchema, currentUser]);
 
-  const handleDeleteField = useCallback(async (tableId: string, fieldName: string) => {
-    const table = schema.tables.find((t) => t.id === tableId);
-    if (!table) return;
-    try {
-      const nextSource = deleteFieldFromTable(document.source, table.name, fieldName);
-      setDocument((current) => ({ ...current, source: nextSource }));
-      await applySource(nextSource, { fit: false });
-      if (currentSchema?.owner_id === currentUser?.id) {
-        await fetch(`/api/schemas/${currentSchema.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source_dbml: nextSource })
-        });
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        if (e.shiftKey) {
+          e.preventDefault();
+          void handleRedo();
+        } else {
+          e.preventDefault();
+          void handleUndo();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        void handleRedo();
       }
-      setSelectedTable(tableId);
-      setSelectedField(null);
-      setStatus(`Deleted field "${fieldName}" from "${table.name}".`);
-    } catch (err: any) {
-      setStatus(`Failed to delete field: ${err.message}`);
-    }
-  }, [schema.tables, document.source, applySource, currentSchema, currentUser]);
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  const changeTableColor = useCallback(
+    async (tableId: string, newColor: string) => {
+      const table = schema.tables.find((t) => t.id === tableId);
+      if (!table) return;
+
+      const schemaKey = currentSchema?.id || document.name;
+      setUserPreferences((prev) => {
+        const existingSchemaColors = { ...(prev.table_colors[schemaKey] || {}) };
+        existingSchemaColors[table.name] = newColor;
+        existingSchemaColors[table.id] = newColor;
+        const nextMap = {
+          ...prev.table_colors,
+          [schemaKey]: existingSchemaColors,
+        };
+        userPreferencesRef.current = { ...prev, table_colors: nextMap };
+        return {
+          ...prev,
+          table_colors: nextMap,
+        };
+      });
+
+      setSchema((prev) => ({
+        ...prev,
+        tables: prev.tables.map((t) => (t.id === tableId ? { ...t, color: newColor } : t)),
+      }));
+
+      void fetch("/api/user-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_id: currentUser?.id,
+          table_colors: {
+            [schemaKey]: {
+              [table.name]: newColor,
+              [table.id]: newColor,
+            },
+          },
+        }),
+      });
+
+      setStatus(`Updated personal header color for ${table.name} to ${newColor.toUpperCase()}.`);
+    },
+    [schema.tables, currentSchema?.id, document.name, currentUser?.id]
+  );
+
+  const resetTableColorPreference = useCallback(
+    (tableId: string) => {
+      const table = schema.tables.find((t) => t.id === tableId);
+      if (!table) return;
+
+      const schemaKey = currentSchema?.id || document.name;
+
+      let baselineColor = "#c5d8d1";
+      try {
+        const parsed = parseDbml(document.source);
+        const baseTable = parsed.tables.find((t) => t.name.toLowerCase() === table.name.toLowerCase());
+        if (baseTable && baseTable.color) baselineColor = baseTable.color;
+      } catch {}
+
+      setUserPreferences((prev) => {
+        const existingSchemaColors = { ...(prev.table_colors[schemaKey] || {}) };
+        delete existingSchemaColors[table.name];
+        delete existingSchemaColors[table.id];
+        const nextMap = {
+          ...prev.table_colors,
+          [schemaKey]: existingSchemaColors,
+        };
+        userPreferencesRef.current = { ...prev, table_colors: nextMap };
+        return {
+          ...prev,
+          table_colors: nextMap,
+        };
+      });
+
+      setSchema((prev) => ({
+        ...prev,
+        tables: prev.tables.map((t) => (t.id === tableId ? { ...t, color: baselineColor } : t)),
+      }));
+
+      void fetch("/api/user-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_id: currentUser?.id,
+          table_colors: {
+            [schemaKey]: {
+              [table.name]: "",
+              [table.id]: "",
+            },
+          },
+        }),
+      });
+
+      setStatus(`Restored ${table.name} to schema baseline color.`);
+    },
+    [schema.tables, currentSchema?.id, document.name, document.source, currentUser?.id]
+  );
+
+  const commitTableColorToDbml = useCallback(
+    async (tableId: string, color: string) => {
+      const table = schema.tables.find((t) => t.id === tableId);
+      if (!table) return;
+
+      const nextSource = updateTableHeaderColor(document.source, table.name, color);
+      await mutateSource(nextSource, `Set ${table.name} header color to ${color.toUpperCase()} in schema DBML`);
+
+      resetTableColorPreference(tableId);
+      setStatus(`Published ${table.name} header color (${color.toUpperCase()}) to schema DBML for all users.`);
+    },
+    [schema.tables, document.source, mutateSource, resetTableColorPreference]
+  );
+
+  const handleAddField = useCallback(
+    async (tableId: string, fieldData: FieldInput) => {
+      const table = schema.tables.find((t) => t.id === tableId);
+      if (!table) return;
+      try {
+        const nextSource = addFieldToTable(document.source, table.name, fieldData);
+        await mutateSource(nextSource, `Added field "${fieldData.name}" to "${table.name}"`);
+        setSelectedTable(tableId);
+        setSelectedField(fieldData.name);
+        setIsAddingField(false);
+        setStatus(`Added field "${fieldData.name}" to "${table.name}".`);
+      } catch (err: any) {
+        setStatus(`Failed to add field: ${err.message}`);
+      }
+    },
+    [schema.tables, document.source, mutateSource]
+  );
+
+  const handleUpdateField = useCallback(
+    async (tableId: string, oldFieldName: string, fieldData: FieldInput) => {
+      const table = schema.tables.find((t) => t.id === tableId);
+      if (!table) return;
+      try {
+        const nextSource = updateFieldInTable(document.source, table.name, oldFieldName, fieldData);
+        await mutateSource(nextSource, `Updated field "${fieldData.name}" in "${table.name}"`);
+        setSelectedTable(tableId);
+        setSelectedField(fieldData.name);
+        setStatus(`Updated field "${fieldData.name}" in "${table.name}".`);
+      } catch (err: any) {
+        setStatus(`Failed to update field: ${err.message}`);
+      }
+    },
+    [schema.tables, document.source, mutateSource]
+  );
+
+  const handleDeleteField = useCallback(
+    async (tableId: string, fieldName: string) => {
+      const table = schema.tables.find((t) => t.id === tableId);
+      if (!table) return;
+      try {
+        const nextSource = deleteFieldFromTable(document.source, table.name, fieldName);
+        await mutateSource(nextSource, `Deleted field "${fieldName}" from "${table.name}"`);
+        setSelectedTable(tableId);
+        setSelectedField(null);
+        setStatus(`Deleted field "${fieldName}" from "${table.name}".`);
+      } catch (err: any) {
+        setStatus(`Failed to delete field: ${err.message}`);
+      }
+    },
+    [schema.tables, document.source, mutateSource]
+  );
+
+  const handleAddTable = useCallback(
+    async (tableInput: TableInput) => {
+      try {
+        const nextSource = addTableToSchema(document.source, tableInput);
+        await mutateSource(nextSource, `Created table "${tableInput.name}"`);
+        setShowAddTableModal(false);
+        setStatus(`Created table "${tableInput.name}".`);
+        setTimeout(() => {
+          try {
+            const parsed = parseDbml(nextSource);
+            const newTable = parsed.tables.find(
+              (t) => t.name.toLowerCase() === tableInput.name.toLowerCase()
+            );
+            if (newTable) {
+              setSelectedTable(newTable.id);
+              setSelectedField(null);
+              setSelectedRelation(null);
+              setShowDetails(true);
+            }
+          } catch {}
+        }, 50);
+      } catch (err: any) {
+        setStatus(`Failed to create table: ${err.message}`);
+      }
+    },
+    [document.source, mutateSource]
+  );
+
+  const handleDeleteRelation = useCallback(
+    async (relation: SchemaRelation) => {
+      const sourceTable = schema.tables.find(
+        (t) => t.id === relation.source.tableId || t.name.toLowerCase() === relation.source.tableId.toLowerCase()
+      );
+      const targetTable = schema.tables.find(
+        (t) => t.id === relation.target.tableId || t.name.toLowerCase() === relation.target.tableId.toLowerCase()
+      );
+      const sourceName = sourceTable ? sourceTable.name : (relation.source.tableId.split("::")[1] || relation.source.tableId);
+      const targetName = targetTable ? targetTable.name : (relation.target.tableId.split("::")[1] || relation.target.tableId);
+      const sourceField = relation.source.fieldNames[0];
+      const targetField = relation.target.fieldNames[0];
+      if (!sourceName || !targetName || !sourceField || !targetField) return;
+
+      try {
+        const nextSource = deleteRelationshipFromSchema(
+          document.source,
+          sourceName,
+          sourceField,
+          targetName,
+          targetField
+        );
+        await mutateSource(
+          nextSource,
+          `Disconnected relationship ${sourceName}.${sourceField} → ${targetName}.${targetField}`
+        );
+        setSelectedRelation(null);
+        setStatus(`Disconnected relationship between ${sourceName} and ${targetName}.`);
+      } catch (err: any) {
+        setStatus(`Failed to disconnect relationship: ${err.message}`);
+      }
+    },
+    [schema.tables, document.source, mutateSource]
+  );
+
+  const handleReconnectRelation = useCallback(
+    async (
+      relation: SchemaRelation,
+      newParams: {
+        sourceTable: string;
+        sourceField: string;
+        targetTable: string;
+        targetField: string;
+        type: ">" | "<" | "-" | "<>";
+      }
+    ) => {
+      const oldSourceTable = schema.tables.find(
+        (t) => t.id === relation.source.tableId || t.name.toLowerCase() === relation.source.tableId.toLowerCase()
+      );
+      const oldTargetTable = schema.tables.find(
+        (t) => t.id === relation.target.tableId || t.name.toLowerCase() === relation.target.tableId.toLowerCase()
+      );
+      const oldSourceName = oldSourceTable ? oldSourceTable.name : (relation.source.tableId.split("::")[1] || relation.source.tableId);
+      const oldTargetName = oldTargetTable ? oldTargetTable.name : (relation.target.tableId.split("::")[1] || relation.target.tableId);
+      const oldSourceField = relation.source.fieldNames[0];
+      const oldTargetField = relation.target.fieldNames[0];
+
+      try {
+        const nextSource = reconnectRelationshipInSchema(
+          document.source,
+          {
+            sourceTable: oldSourceName,
+            sourceField: oldSourceField,
+            targetTable: oldTargetName,
+            targetField: oldTargetField,
+          },
+          newParams
+        );
+        await mutateSource(
+          nextSource,
+          `Reconnected relationship to ${newParams.targetTable}.${newParams.targetField}`
+        );
+        setSelectedRelation(null);
+        setStatus(`Reconnected relationship to ${newParams.targetTable}.${newParams.targetField}.`);
+      } catch (err: any) {
+        setStatus(`Failed to reconnect relationship: ${err.message}`);
+      }
+    },
+    [schema.tables, document.source, mutateSource]
+  );
 
   const handleStartAddField = useCallback((tableId: string) => {
     setSelectedTable(tableId);
@@ -470,63 +1270,7 @@ export function Workspace() {
     } catch { setStatus("Couldn’t open that file. Please try again."); }
   }
 
-  async function loadSchemaById(id: string) {
-    if (dirty && !window.confirm("Replace your unapplied DBML changes with this schema?")) return;
-    try {
-      setBusy(true);
-      const response = await fetch(`/api/schemas/${id}`);
-      const schemaData = await response.json();
-      if (schemaData.error) throw new Error(schemaData.error);
-      
-      const remarksRes = await fetch(`/api/schemas/${id}/remarks`);
-      const remarksData = await remarksRes.json();
-      const remarksMap: Record<string, string> = {};
-      if (Array.isArray(remarksData)) {
-        remarksData.forEach((r: any) => {
-          remarksMap[r.target_name] = r.remark_text;
-        });
-      }
 
-      let schemaPinned: Record<string, boolean> = {};
-      try {
-        if (schemaData.pinned_tables) {
-          schemaPinned = typeof schemaData.pinned_tables === "string" ? JSON.parse(schemaData.pinned_tables) : schemaData.pinned_tables;
-        } else {
-          const local = localStorage.getItem(`schema:pinned:${id}`) || localStorage.getItem(`schema:pinned:${schemaData.name}`);
-          if (local) schemaPinned = JSON.parse(local);
-        }
-      } catch {}
-
-      let schemaPositions: Positions = {};
-      try {
-        if (schemaData.layout_positions) {
-          schemaPositions = typeof schemaData.layout_positions === "string" ? JSON.parse(schemaData.layout_positions) : schemaData.layout_positions;
-        } else {
-          const local = localStorage.getItem(`schema:positions:${id}`) || localStorage.getItem(`schema:positions:${schemaData.name}`);
-          if (local) schemaPositions = JSON.parse(local);
-        }
-      } catch {}
-
-      setCurrentSchema(schemaData);
-      setRemarks(remarksMap);
-      const hasSavedPositions = Object.keys(schemaPositions).length > 0;
-      setDocument((current) => ({
-        ...current,
-        source: schemaData.source_dbml,
-        name: schemaData.name,
-        positions: schemaPositions,
-        settings: { ...current.settings, pinnedTables: schemaPinned },
-      }));
-      await applySource(schemaData.source_dbml, {
-        name: schemaData.name,
-        positions: schemaPositions,
-        settings: { ...latestDocument.current.settings, pinnedTables: schemaPinned },
-        fit: !hasSavedPositions,
-      });
-      setStatus(`Loaded schema: ${schemaData.name}`);
-      setViewMode("diagram");
-    } catch { setStatus("Couldn’t load that schema. Please try again."); setBusy(false); }
-  }
 
   function downloadSource() {
     const url = URL.createObjectURL(new Blob([document.source], { type: "text/plain;charset=utf-8" }));
@@ -544,13 +1288,113 @@ export function Workspace() {
   }
 
   const fetchSchemas = useCallback(() => {
-    fetch("/api/schemas").then(r => r.json()).then(setAvailableSchemas);
+    fetch("/api/schemas")
+      .then((r) => {
+        if (!r.ok) {
+          if (r.status === 401) {
+            setAvailableSchemas([]);
+            setShowAuthModal(true);
+          }
+          return [];
+        }
+        return r.json();
+      })
+      .then((data) => {
+        if (Array.isArray(data)) setAvailableSchemas(data);
+        else setAvailableSchemas([]);
+      })
+      .catch(() => setAvailableSchemas([]));
   }, []);
 
+  const handleLogout = useCallback(() => {
+    setCurrentUser(null);
+    setAvailableSchemas([]);
+    setCurrentSchema(null);
+    setShowAuthModal(true);
+    let canonicalPositions: Positions = {};
+    if (currentSchema?.layout_positions) {
+      try {
+        canonicalPositions = typeof currentSchema.layout_positions === "string"
+          ? JSON.parse(currentSchema.layout_positions)
+          : currentSchema.layout_positions;
+      } catch {}
+    }
+    setUserPreferences({
+      settings: {},
+      table_colors: {},
+      layout_positions: {},
+    });
+    userPreferencesRef.current = {
+      settings: {},
+      table_colors: {},
+      layout_positions: {},
+    };
+    setDocument((doc) => ({
+      ...doc,
+      settings: { ...DEFAULT_SETTINGS },
+      ...(Object.keys(canonicalPositions).length > 0 ? { positions: canonicalPositions } : {}),
+    }));
+    if (Object.keys(canonicalPositions).length > 0) {
+      latestDocument.current.positions = canonicalPositions;
+    }
+    setStatus("Signed out successfully.");
+  }, [currentSchema?.layout_positions]);
+
+  const handleAuthSuccess = useCallback((user: any) => {
+    setCurrentUser(user);
+    setShowAuthModal(false);
+    if (user) {
+      loadUserPreferences(user.id);
+      fetchSchemas();
+      setStatus(`Signed in as ${user.name}`);
+      try {
+        const channel = new BroadcastChannel("schema_user_channel");
+        channel.postMessage({ type: "USER_LOGGED_IN", user });
+        channel.close();
+      } catch {}
+    }
+  }, [fetchSchemas, loadUserPreferences]);
+
   useEffect(() => {
-    fetch("/api/auth").then(r => r.json()).then(data => setCurrentUser(data.user || null));
-    fetchSchemas();
-  }, [fetchSchemas]);
+    fetch("/api/auth")
+      .then((r) => r.json())
+      .then((data) => {
+        const user = data.user || null;
+        setCurrentUser(user);
+        setAuthChecked(true);
+        if (user) {
+          loadUserPreferences(user.id);
+          fetchSchemas();
+        } else {
+          setAvailableSchemas([]);
+          setShowAuthModal(true);
+        }
+      })
+      .catch(() => {
+        setCurrentUser(null);
+        setAuthChecked(true);
+        setAvailableSchemas([]);
+        setShowAuthModal(true);
+      });
+
+    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+      const bc = new BroadcastChannel("schema_user_channel");
+      bc.onmessage = (event) => {
+        if ((event.data?.type === "USER_CHANGED" || event.data?.type === "USER_LOGGED_IN") && event.data?.user) {
+          setCurrentUser(event.data.user);
+          loadUserPreferences(event.data.user.id);
+          fetchSchemas();
+        } else if (event.data?.type === "USER_LOGGED_OUT") {
+          setCurrentUser(null);
+          setAvailableSchemas([]);
+          setShowAuthModal(true);
+        }
+      };
+      return () => {
+        bc.close();
+      };
+    }
+  }, [fetchSchemas, loadUserPreferences]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -604,22 +1448,276 @@ export function Workspace() {
     }
   }
 
+  const toolbarRightItems = useMemo(() => {
+    const items: React.ReactNode[] = [];
+
+    if (schema.tables.length > 0) {
+      items.push(
+        <button
+          key="lock-all"
+          className={`button small ${schema.tables.every((t) => document.settings.pinnedTables?.[t.id]) ? "details-toggle active" : "ghost"}`}
+          onClick={toggleLockAll}
+          title={schema.tables.every((t) => document.settings.pinnedTables?.[t.id]) ? "All tables are locked (click to unlock all)" : "Lock all table positions"}
+          aria-pressed={Boolean(schema.tables.every((t) => document.settings.pinnedTables?.[t.id]))}
+        >
+          {schema.tables.every((t) => document.settings.pinnedTables?.[t.id]) ? <Lock size={15} /> : <Unlock size={15} />}
+          <span className="toolbar-button-label">{schema.tables.every((t) => document.settings.pinnedTables?.[t.id]) ? "Locked" : "Lock all"}</span>
+        </button>
+      );
+      items.push(
+        <button
+          key="hide-unlinked"
+          className={`button small ${document.settings.hideUnlinked ? "details-toggle active" : "ghost"}`}
+          onClick={toggleHideUnlinked}
+          title={
+            document.settings.hideUnlinked
+              ? `Show all tables (${unlinkedCount} standalone currently hidden)`
+              : `Hide tables with no relationships (${unlinkedCount} standalone)`
+          }
+          aria-pressed={Boolean(document.settings.hideUnlinked)}
+        >
+          <Unlink size={15} />
+          <span className="toolbar-button-label">
+            {document.settings.hideUnlinked ? "Unlinked hidden" : "Hide unlinked"}
+          </span>
+          {unlinkedCount > 0 && !document.settings.hideUnlinked && (
+            <span className="unlinked-count-badge">{unlinkedCount}</span>
+          )}
+        </button>
+      );
+      items.push(
+        <button
+          key="table-view"
+          className={`button small ${document.settings.tableDisplayMode && document.settings.tableDisplayMode !== "all" ? "details-toggle active" : "ghost"}`}
+          onClick={cycleDisplayMode}
+          title={
+            (document.settings.tableDisplayMode ?? "all") === "all"
+              ? "Table view: All fields (click to show Keys only)"
+              : document.settings.tableDisplayMode === "keys"
+              ? "Table view: Key(s) only (click to show Headers only)"
+              : "Table view: Headers only (click to show All fields)"
+          }
+          aria-pressed={Boolean(document.settings.tableDisplayMode && document.settings.tableDisplayMode !== "all")}
+        >
+          {(document.settings.tableDisplayMode ?? "all") === "headers" ? (
+            <Table2 size={15} />
+          ) : document.settings.tableDisplayMode === "keys" ? (
+            <KeyRound size={15} />
+          ) : (
+            <Layers size={15} />
+          )}
+          <span className="toolbar-button-label">
+            {(document.settings.tableDisplayMode ?? "all") === "headers"
+              ? "Headers only"
+              : document.settings.tableDisplayMode === "keys"
+              ? "Keys only"
+              : "All fields"}
+          </span>
+        </button>
+      );
+    }
+
+    items.push(
+      <button
+        key="details"
+        className={`button small ${showDetails ? "details-toggle active" : "ghost"}`}
+        onClick={toggleDetails}
+        aria-pressed={showDetails}
+        title={showDetails ? "Table & field details enabled (click to disable)" : "Table & field details disabled (click to enable)"}
+      >
+        {showDetails ? <Eye size={15} /> : <EyeOff size={15} />}
+        <span className="toolbar-button-label">Details</span>
+      </button>
+    );
+
+    items.push(
+      <button
+        key="auto-layout"
+        className="button ghost small"
+        onClick={() => {
+          const newPositions = layoutSchema(
+            schema,
+            document.settings.showNotes,
+            document.settings.pinnedTables,
+            document.positions
+          );
+          setDocument((current) => ({
+            ...current,
+            positions: newPositions,
+          }));
+          latestDocument.current = { ...latestDocument.current, positions: newPositions };
+          persistPositionsToDb(newPositions);
+          fitDiagram();
+          setStatus("Tables arranged automatically (preserving pinned tables).");
+        }}
+        disabled={busy || !schema.tables.length}
+        title="Arrange tables automatically (pinned tables stay in place)"
+      >
+        <LayoutGrid size={15} />
+        <span className="toolbar-button-label">Auto layout</span>
+      </button>
+    );
+
+    items.push(
+      <button
+        key="editor"
+        className={`button small ${showEditor ? "editor-toggle active" : "ghost"}`}
+        onClick={() => setShowEditor(!showEditor)}
+        aria-pressed={showEditor}
+      >
+        <Code2 size={16} />
+        <span className="toolbar-button-label">DBML editor</span>
+        {dirty && <i className="unsaved-dot" />}
+      </button>
+    );
+
+    items.push(
+      <button
+        key="history"
+        className="button small ghost"
+        onClick={() => handleOpenHistory()}
+        title="Version history & backups"
+        aria-label="Version history"
+      >
+        <History size={15} />
+        <span className="toolbar-button-label">History</span>
+      </button>
+    );
+
+    items.push(
+      <button
+        key="settings"
+        className="button small ghost"
+        onClick={() => settingsDialog.current?.showModal()}
+        title="Viewer settings"
+        aria-label="Viewer settings"
+      >
+        <SlidersHorizontal size={15} />
+        <span className="toolbar-button-label">Settings</span>
+      </button>
+    );
+
+    return items;
+  }, [
+    schema,
+    document.settings.pinnedTables,
+    document.settings.hideUnlinked,
+    document.settings.tableDisplayMode,
+    toggleLockAll,
+    toggleHideUnlinked,
+    unlinkedCount,
+    cycleDisplayMode,
+    showDetails,
+    toggleDetails,
+    busy,
+    fitDiagram,
+    showEditor,
+    dirty
+  ]);
+
+  const TOOLBAR_PAGE_SIZE = 4;
+  const totalToolbarPages = Math.ceil(toolbarRightItems.length / TOOLBAR_PAGE_SIZE);
+  const currentToolbarPage = Math.min(toolbarPage, Math.max(0, totalToolbarPages - 1));
+  const visibleToolbarItems = toolbarRightItems.slice(
+    currentToolbarPage * TOOLBAR_PAGE_SIZE,
+    (currentToolbarPage + 1) * TOOLBAR_PAGE_SIZE
+  );
+
   return <div className="workspace" onDragEnter={(event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); dragDepth.current++; setDraggingFile(true); }} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDragLeave={(event) => { event.preventDefault(); dragDepth.current--; if (dragDepth.current <= 0) setDraggingFile(false); }} onDrop={(event) => { event.preventDefault(); dragDepth.current = 0; setDraggingFile(false); void importFile(event.dataTransfer.files[0]); }}>
     <a className="skip-link" href="#diagram-workspace">Skip to diagram</a>
     <TopNav
       currentDocumentName={document.name.replace(/\.dbml$/i, "")}
       onSchemaSelect={loadSchemaById}
       storageWarning={storageWarning}
-      onHomeClick={() => { fetchSchemas(); setDashboardTab("schemas"); setViewMode("dashboard"); }}
-      onPullRequestsClick={() => { fetchSchemas(); setDashboardTab("prs"); setViewMode("dashboard"); }}
+      onHomeClick={() => { fetchSchemas(); setDashboardTab("schemas"); setViewMode("dashboard"); try { localStorage.setItem("schema:viewMode", "dashboard"); } catch {} }}
+      onPullRequestsClick={() => {
+        if (!currentUser) {
+          setAuthModalPrompt("Please sign in to view and manage pull requests.");
+          setShowAuthModal(true);
+          return;
+        }
+        fetchSchemas();
+        setDashboardTab("prs");
+        setViewMode("dashboard");
+        try { localStorage.setItem("schema:viewMode", "dashboard"); } catch {}
+      }}
       viewMode={viewMode}
+      latestVersion={latestVersion}
+      isSavingVersion={isSavingVersion}
+      onOpenHistory={() => handleOpenHistory()}
+      currentUser={currentUser}
+      onUserChange={(newUser) => {
+        setCurrentUser(newUser);
+        if (newUser) loadUserPreferences(newUser.id);
+      }}
+      onOpenAuth={() => {
+        setAuthModalPrompt(undefined);
+        setShowAuthModal(true);
+      }}
+      onLogout={handleLogout}
+      onOpenSettings={() => settingsDialog.current?.showModal()}
+      onOpenChangePassword={() => setShowChangePasswordModal(true)}
     />
 
-    {viewMode === "dashboard" ? (
-      <Dashboard schemas={availableSchemas} onSelectSchema={loadSchemaById} onSchemaForked={fetchSchemas} currentUser={currentUser} initialTab={dashboardTab} />
+    {!currentUser && authChecked ? (
+      <div
+        style={{
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "40px 20px",
+          background: "var(--surface)",
+          color: "var(--text)",
+          textAlign: "center",
+          minHeight: "calc(100vh - 48px)",
+        }}
+      >
+        <div
+          style={{
+            width: "56px",
+            height: "56px",
+            borderRadius: "16px",
+            background: "var(--accent-subtle)",
+            color: "var(--accent-strong)",
+            display: "grid",
+            placeItems: "center",
+            marginBottom: "16px",
+          }}
+        >
+          <Lock size={26} />
+        </div>
+        <h2 style={{ fontSize: "20px", fontWeight: 700, margin: "0 0 8px 0", letterSpacing: "-0.4px" }}>
+          Authentication Required
+        </h2>
+        <p style={{ maxWidth: "420px", fontSize: "13px", color: "var(--muted)", margin: "0 0 20px 0", lineHeight: 1.5 }}>
+          Sign in or create an account to access the schema database, source of truth models, and collaborative diagrams.
+        </p>
+        <button
+          type="button"
+          className="button primary"
+          onClick={() => setShowAuthModal(true)}
+          style={{ padding: "10px 22px", fontSize: "13px", fontWeight: 600 }}
+        >
+          Sign In or Register
+        </button>
+      </div>
+    ) : viewMode === "dashboard" ? (
+      <Dashboard
+        schemas={availableSchemas}
+        onSelectSchema={loadSchemaById}
+        onSchemaForked={fetchSchemas}
+        currentUser={currentUser}
+        initialTab={dashboardTab}
+        onRequireAuth={(prompt) => {
+          setAuthModalPrompt(prompt);
+          setShowAuthModal(true);
+        }}
+      />
     ) : (
-      <main className={`workspace-body ${showExplorer ? "" : "explorer-hidden"} ${showEditor ? "editor-open" : ""} ${mobileExplorer ? "mobile-explorer-open" : ""}`}>
-        {showExplorer && <Explorer schema={schema} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onNavigate={navigate} onInspect={inspect} onRelationSelect={selectRelation} onClear={clearSelection} onClose={() => setMobileExplorer(false)} />}
+      <main className={`workspace-body ${showExplorer ? "" : "explorer-hidden"} ${showEditor && editorMode === "docked" ? "editor-open" : ""} ${mobileExplorer ? "mobile-explorer-open" : ""}`}>
+        {showExplorer && <Explorer schema={schema} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onNavigate={navigate} onInspect={inspect} onRelationSelect={selectRelation} onClear={clearSelection} onClose={() => setMobileExplorer(false)} onAddTable={() => setShowAddTableModal(true)} />}
         <section className="main-panel" id="diagram-workspace" tabIndex={-1}>
           <div className="workspace-titlebar">
             <div>
@@ -706,129 +1804,84 @@ export function Workspace() {
                 </span>
               </div>
               <div className="toolbar-right">
-                {schema.tables.length > 0 && (
+                <div className="undo-redo-group">
                   <button
-                    className={`button small ${schema.tables.every((t) => document.settings.pinnedTables?.[t.id]) ? "details-toggle active" : "ghost"}`}
-                    onClick={toggleLockAll}
-                    title={schema.tables.every((t) => document.settings.pinnedTables?.[t.id]) ? "All tables are locked (click to unlock all)" : "Lock all table positions"}
-                    aria-pressed={Boolean(schema.tables.every((t) => document.settings.pinnedTables?.[t.id]))}
+                    className="button small ghost icon-only-btn"
+                    onClick={() => void handleUndo()}
+                    disabled={undoStack.length === 0}
+                    title={undoStack.length > 0 ? `Undo: ${undoStack[undoStack.length - 1].description} (Ctrl+Z)` : "Undo (Ctrl+Z)"}
+                    aria-label="Undo"
                   >
-                    {schema.tables.every((t) => document.settings.pinnedTables?.[t.id]) ? <Lock size={15} /> : <Unlock size={15} />}
-                    <span className="toolbar-button-label">{schema.tables.every((t) => document.settings.pinnedTables?.[t.id]) ? "Locked" : "Lock all"}</span>
+                    <Undo2 size={15} />
                   </button>
-                )}
-                {schema.tables.length > 0 && (
                   <button
-                    className={`button small ${document.settings.hideUnlinked ? "details-toggle active" : "ghost"}`}
-                    onClick={toggleHideUnlinked}
-                    title={
-                      document.settings.hideUnlinked
-                        ? `Show all tables (${unlinkedCount} standalone currently hidden)`
-                        : `Hide tables with no relationships (${unlinkedCount} standalone)`
-                    }
-                    aria-pressed={Boolean(document.settings.hideUnlinked)}
+                    className="button small ghost icon-only-btn"
+                    onClick={() => void handleRedo()}
+                    disabled={redoStack.length === 0}
+                    title={redoStack.length > 0 ? `Redo: ${redoStack[redoStack.length - 1].description} (Ctrl+Y)` : "Redo (Ctrl+Y)"}
+                    aria-label="Redo"
                   >
-                    <Unlink size={15} />
-                    <span className="toolbar-button-label">
-                      {document.settings.hideUnlinked ? "Unlinked hidden" : "Hide unlinked"}
-                    </span>
-                    {unlinkedCount > 0 && !document.settings.hideUnlinked && (
-                      <span className="unlinked-count-badge">{unlinkedCount}</span>
-                    )}
+                    <Redo2 size={15} />
                   </button>
-                )}
-                {schema.tables.length > 0 && (
-                  <button
-                    className={`button small ${document.settings.tableDisplayMode && document.settings.tableDisplayMode !== "all" ? "details-toggle active" : "ghost"}`}
-                    onClick={cycleDisplayMode}
-                    title={
-                      (document.settings.tableDisplayMode ?? "all") === "all"
-                        ? "Table view: All fields (click to show Keys only)"
-                        : document.settings.tableDisplayMode === "keys"
-                        ? "Table view: Key(s) only (click to show Headers only)"
-                        : "Table view: Headers only (click to show All fields)"
-                    }
-                    aria-pressed={Boolean(document.settings.tableDisplayMode && document.settings.tableDisplayMode !== "all")}
-                  >
-                    {(document.settings.tableDisplayMode ?? "all") === "headers" ? (
-                      <Table2 size={15} />
-                    ) : document.settings.tableDisplayMode === "keys" ? (
-                      <KeyRound size={15} />
-                    ) : (
-                      <Layers size={15} />
-                    )}
-                    <span className="toolbar-button-label">
-                      {(document.settings.tableDisplayMode ?? "all") === "headers"
-                        ? "Headers only"
-                        : document.settings.tableDisplayMode === "keys"
-                        ? "Keys only"
-                        : "All fields"}
-                    </span>
-                  </button>
-                )}
-                <button
-                  className={`button small ${showDetails ? "details-toggle active" : "ghost"}`}
-                  onClick={toggleDetails}
-                  aria-pressed={showDetails}
-                  title={showDetails ? "Table & field details enabled (click to disable)" : "Table & field details disabled (click to enable)"}
-                >
-                  {showDetails ? <Eye size={15} /> : <EyeOff size={15} />}
-                  <span className="toolbar-button-label">Details</span>
-                </button>
-                <button
-                  className="button ghost small"
-                  onClick={() => {
-                    setDocument((current) => ({
-                      ...current,
-                      positions: layoutSchema(
-                        schema,
-                        current.settings.showNotes,
-                        current.settings.pinnedTables,
-                        current.positions
-                      ),
-                    }));
-                    fitDiagram();
-                    setStatus("Tables arranged automatically (preserving pinned tables).");
-                  }}
-                  disabled={busy || !schema.tables.length}
-                  title="Arrange tables automatically (pinned tables stay in place)"
-                >
-                  <LayoutGrid size={15} />
-                  <span className="toolbar-button-label">Auto layout</span>
-                </button>
-                <button
-                  className={`button small ${showEditor ? "editor-toggle active" : "ghost"}`}
-                  onClick={() => setShowEditor(!showEditor)}
-                  aria-pressed={showEditor}
-                >
-                  <Code2 size={16} />
-                  <span className="toolbar-button-label">DBML editor</span>
-                  {dirty && <i className="unsaved-dot" />}
-                </button>
-                <button
-                  className="button small ghost"
-                  onClick={() => settingsDialog.current?.showModal()}
-                  title="Viewer settings"
-                  aria-label="Viewer settings"
-                >
-                  <SlidersHorizontal size={15} />
-                  <span className="toolbar-button-label">Settings</span>
-                </button>
+                </div>
+                <span className="toolbar-separator" />
+                <div className="paginated-toolbar-tools">
+                  {currentToolbarPage > 0 && (
+                    <button
+                      className="button small ghost icon-only-btn toolbar-nav-btn prev"
+                      onClick={() => setToolbarPage((p) => Math.max(0, p - 1))}
+                      title={`Previous tools (Page ${currentToolbarPage} of ${totalToolbarPages})`}
+                      aria-label="Previous tools"
+                    >
+                      <ChevronLeft size={15} />
+                    </button>
+                  )}
+                  <div className="toolbar-page-items">
+                    {visibleToolbarItems}
+                  </div>
+                  {currentToolbarPage < totalToolbarPages - 1 && (
+                    <button
+                      className="button small ghost icon-only-btn toolbar-nav-btn next"
+                      onClick={() => setToolbarPage((p) => Math.min(totalToolbarPages - 1, p + 1))}
+                      title={`Next tools (Page ${currentToolbarPage + 2} of ${totalToolbarPages})`}
+                      aria-label="Next tools"
+                    >
+                      <ChevronRight size={15} />
+                    </button>
+                  )}
+                  {totalToolbarPages > 1 && (
+                    <div className="toolbar-pagination-dots" title={`Page ${currentToolbarPage + 1} of ${totalToolbarPages}`}>
+                      {Array.from({ length: totalToolbarPages }).map((_, idx) => (
+                        <span
+                          key={idx}
+                          className={`toolbar-dot ${idx === currentToolbarPage ? "active" : ""}`}
+                          onClick={() => setToolbarPage(idx)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
             <div className="canvas-and-editor">
-              {showEditor && <SourceEditor source={document.source} name={document.name} dirty={dirty} busy={busy} error={error} onChange={(source) => setDocument((current) => ({ ...current, source }))} onApply={async () => { 
+              {showEditor && <SourceEditor source={document.source} name={document.name} dirty={dirty} busy={busy} error={error} initialMode={editorMode} onModeChange={setEditorMode} onChange={(source) => setDocument((current) => ({ ...current, source }))} onApply={async () => { 
                 await applySource(document.source, { fit: schema.tables.length === 0 }); 
-                if (currentSchema?.owner_id === currentUser?.id) {
-                  await fetch(`/api/schemas/${currentSchema.id}`, { 
-                    method: "PATCH", 
-                    headers: { "Content-Type": "application/json" }, 
-                    body: JSON.stringify({ source_dbml: document.source }) 
-                  });
+                if (currentSchema?.id) {
+                  setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: document.source } : null));
+                  try {
+                    await fetch(`/api/schemas/${currentSchema.id}`, { 
+                      method: "PATCH", 
+                      headers: { "Content-Type": "application/json" }, 
+                      body: JSON.stringify({ source_dbml: document.source }) 
+                    });
+
+                    // Record version for DBML editor apply with real-time update
+                    void recordVersionSnapshot("Applied DBML editor changes", document.source, false);
+                  } catch {}
                 }
               }} onClose={() => setShowEditor(false)} />}
               <div className="diagram-canvas">
-                <ReactFlowProvider><Diagram schema={schema} positions={document.positions} settings={document.settings} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onPositionsChange={changePositions} onInspect={inspect} onRelationSelect={selectRelation} onNavigate={navigate} onInit={initializeDiagram} onClearSelection={clearSelection} onSettingsChange={changeSettings} onTogglePin={togglePinTable} onStartAddField={handleStartAddField} /></ReactFlowProvider>
+                <ReactFlowProvider><Diagram schema={schema} positions={document.positions} settings={document.settings} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onPositionsChange={changePositions} onNodeDragStop={handleNodeDragStop} onInspect={inspect} onRelationSelect={selectRelation} onNavigate={navigate} onInit={initializeDiagram} onClearSelection={clearSelection} onSettingsChange={changeSettings} onTogglePin={togglePinTable} onStartAddField={handleStartAddField} /></ReactFlowProvider>
                 {busy && <div className="canvas-loading"><LoaderCircle size={19} className="spin" />{ready ? "Reading your DBML…" : "Opening your workspace…"}</div>}
                 {!selectedTable && !selectedRelation && (
                   <div className="canvas-legend">
@@ -837,13 +1890,57 @@ export function Workspace() {
                     <span><span className="legend-required">*</span> Required</span>
                   </div>
                 )}
-                {showDetails && (selectedTable || selectedRelation) && <DetailsCard schema={schema} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} position={detailsPosition} onPositionChange={setDetailsPosition} onNavigate={navigate} onInspect={inspect} onClear={clearSelection} onTableColorChange={changeTableColor} remarks={remarks} canEditRemarks={currentSchema?.owner_id === currentUser?.id} onRemarkChange={handleRemarkChange} pinnedTables={document.settings.pinnedTables} onTogglePin={togglePinTable} onAddField={handleAddField} onUpdateField={handleUpdateField} onDeleteField={handleDeleteField} isAddingFieldProp={isAddingField} onSetIsAddingField={setIsAddingField} />}
+                {showDetails && (selectedTable || selectedRelation) && (
+                  <DetailsCard
+                    schema={schema}
+                    selectedTable={selectedTable}
+                    selectedField={selectedField}
+                    selectedRelation={selectedRelation}
+                    position={detailsPosition}
+                    onPositionChange={setDetailsPosition}
+                    onNavigate={navigate}
+                    onInspect={inspect}
+                    onClear={clearSelection}
+                    onTableColorChange={changeTableColor}
+                    isPersonalColor={
+                      selectedTable
+                        ? Boolean(
+                            userPreferences.table_colors?.[currentSchema?.id || document.name]?.[
+                              schema.tables.find((t) => t.id === selectedTable)?.name || ""
+                            ] ||
+                            userPreferences.table_colors?.[currentSchema?.id || document.name]?.[selectedTable]
+                          )
+                        : false
+                    }
+                    onResetTableColor={resetTableColorPreference}
+                    onCommitTableColorToDbml={commitTableColorToDbml}
+                    remarks={remarks}
+                    canEditRemarks={currentSchema?.owner_id === currentUser?.id}
+                    onRemarkChange={handleRemarkChange}
+                    pinnedTables={document.settings.pinnedTables}
+                    onTogglePin={togglePinTable}
+                    onAddField={handleAddField}
+                    onUpdateField={handleUpdateField}
+                    onDeleteField={handleDeleteField}
+                    isAddingFieldProp={isAddingField}
+                    onSetIsAddingField={setIsAddingField}
+                    onDeleteRelation={handleDeleteRelation}
+                    onReconnectRelation={handleReconnectRelation}
+                    onActiveFormChange={setIsCardFormActive}
+                  />
+                )}
                 <SchemaSearch
                   isOpen={showSearch}
                   onClose={() => setShowSearch(false)}
                   schema={schema}
                   remarks={remarks}
                   onNavigate={navigate}
+                />
+                <TableEditorModal
+                  isOpen={showAddTableModal}
+                  onClose={() => setShowAddTableModal(false)}
+                  onSave={handleAddTable}
+                  existingTableNames={schema.tables.map((t) => t.name)}
                 />
               </div>
             </div>
@@ -854,7 +1951,13 @@ export function Workspace() {
       </main>
     )}
     <input ref={fileInput} type="file" accept=".dbml" hidden aria-label="Import DBML file" onChange={(event) => { void importFile(event.target.files?.[0]); event.currentTarget.value = ""; }} />
-    <SettingsDialog dialogRef={settingsDialog} settings={document.settings} onChange={changeSettings} />
+    <SettingsDialog
+      dialogRef={settingsDialog}
+      settings={document.settings}
+      onChange={changeSettings}
+      currentUser={currentUser}
+      onResetPreferences={handleResetAllPreferences}
+    />
     <CreatePRDialog
       dialogRef={prDialog}
       currentSchema={currentSchema}
@@ -867,8 +1970,40 @@ export function Workspace() {
         setViewMode("dashboard");
       }}
     />
+    <VersionHistoryDialog
+      dialogRef={versionHistoryDialog}
+      schemaId={currentSchema?.id || null}
+      schemaName={currentSchema?.name || document.name}
+      currentSource={document.source}
+      currentPositions={document.positions}
+      currentPinned={document.settings.pinnedTables}
+      isOpen={showVersionHistory}
+      versionTrigger={versionTrigger}
+      onRestoreVersion={handleRestoreVersion}
+      onClose={() => {
+        setShowVersionHistory(false);
+      }}
+      onVersionCreated={(v) => {
+        if (v) {
+          setLatestVersion({ number: v.version_number, name: v.name });
+        }
+        setVersionTrigger((c) => c + 1);
+        setStatus(v?.name ? `Saved milestone "${v.name}" (v${v.version_number}).` : "Version checkpoint saved.");
+      }}
+    />
     <dialog ref={helpDialog} className="settings-dialog" aria-labelledby="help-title"><div className="dialog-content"><div className="dialog-heading"><span className="dialog-icon"><FolderOpen size={21} /></span><form method="dialog"><button className="icon-button" aria-label="Close help"><X size={20} /></button></form></div><h2 id="help-title">Find your way around.</h2><p className="dialog-description">Your DBML, with room to explore.</p><div className="help-steps"><p><Upload size={17} /><span><strong>Bring your schema</strong>Import or drop a .dbml file, up to 2 MB. Use the editor to make changes, then press Apply.</span></p><p><Table2 size={17} /><span><strong>Get the whole picture</strong>Drag table headers to arrange them. Scroll to zoom, or use the canvas controls. Focus a table and use arrow keys to move it.</span></p><p><Play size={17} /><span><strong>Follow the connections</strong>Hover a line to reveal play controls. Choose either table to jump there. Set visibility and destination zoom independently in Settings.</span></p><p><Check size={17} /><span><strong>Keep your work</strong>Source, layout, and settings stay in this browser. Parsing runs on this Next.js server without saving your file. Export downloads your current source, including unapplied edits.</span></p></div><div className="dialog-footer"><button className="button secondary" onClick={loadExample}><FileCode2 size={15} />Load example</button><form method="dialog"><button className="button primary">Got it</button></form></div></div></dialog>
     {draggingFile && <div className="drop-overlay"><div><Upload size={36} /><h2>Drop your DBML here.</h2><p>A fresh perspective on your database.</p></div></div>}
+    <AuthModal
+      isOpen={showAuthModal}
+      onClose={() => setShowAuthModal(false)}
+      onSuccess={handleAuthSuccess}
+      initialPrompt={authModalPrompt}
+      forceAuth={!currentUser}
+    />
+    <ChangePasswordModal
+      isOpen={showChangePasswordModal}
+      onClose={() => setShowChangePasswordModal(false)}
+    />
   </div>;
 }
 

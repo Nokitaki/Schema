@@ -1,9 +1,16 @@
 import db from "@/lib/db";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { verifySession } from "@/lib/auth";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const cookieStore = await cookies();
+    const userId = verifySession(cookieStore.get("session_user_id")?.value || "");
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
     const { id } = await params;
     const pr = db.prepare(`
       SELECT 
@@ -55,7 +62,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const { id } = await params;
     const { status, items } = await req.json();
     const cookieStore = await cookies();
-    const userId = cookieStore.get("session_user_id")?.value;
+    const userId = verifySession(cookieStore.get("session_user_id")?.value || "");
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized: Please log in first" }, { status: 401 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState, useEffect } from "react";
-import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, GripHorizontal, KeyRound, Link2, MessageSquareText, Palette, RotateCcw, Table2, X, Pin, PinOff, Plus, Pencil, Trash2, AlertTriangle, Maximize2, Minimize2 } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, GripHorizontal, KeyRound, Link2, MessageSquareText, Palette, RotateCcw, Globe, Table2, X, Pin, PinOff, Plus, Pencil, Trash2, AlertTriangle, Maximize2, Minimize2 } from "lucide-react";
 import { cardinalityLabel, displayTableName, resolveCardinalityType, getFieldForeignKeys, type DiagramSchema, type SchemaRelation, type SchemaField } from "@/lib/schema";
 import { FieldEditorForm } from "./field-editor-form";
 import type { FieldInput, FieldRelationshipInput } from "@/lib/dbml-fields";
@@ -77,6 +77,8 @@ function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewConte
   // -------------------------------------------------------------
   // HIERARCHY RANK 1 (TOP): Table Details View
   // Check [table name on Table Details] FIRST, then table fields list
+  // Note: "Table note" is explicitly EXCLUDED from the hierarchy basis for dynamic expansion.
+  // Notes wrap naturally and do not inflate the card width.
   // -------------------------------------------------------------
   const isTableDetails = activeView?.isTableDetails ?? Boolean(
     card.querySelector(".details-card-eyebrow")?.textContent?.includes("TABLE DETAILS")
@@ -98,7 +100,7 @@ function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewConte
       tableNameWidth = textWidth + indicatorWidth + actionsWidth + 66;
     }
 
-    // 1B. Check Table Fields List (Intrinsic unconstrained row measurements):
+    // 1B. SECOND HIERARCHY: Check Table Fields List (Intrinsic unconstrained row measurements):
     const fieldRows = card.querySelectorAll(".table-field-row");
     let maxFieldRowWidth = 0;
     fieldRows.forEach((row) => {
@@ -117,25 +119,11 @@ function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewConte
       if (rowContentW > maxFieldRowWidth) maxFieldRowWidth = rowContentW;
     });
 
-    // 1C. Check Destination Relations if listed in Table Details:
-    const tagsContainer = card.querySelector(".relation-header-tags") as HTMLElement | null;
-    let relationTagsWidth = 0;
-    if (tagsContainer) {
-      const badges = tagsContainer.querySelectorAll(".relation-endpoint-badge");
-      if (badges.length > 0) {
-        let totalBadgesSpan = 0;
-        badges.forEach((b) => {
-          totalBadgesSpan += (b as HTMLElement).offsetWidth;
-        });
-        const arrow = tagsContainer.querySelector(".relation-flow-arrow") as HTMLElement | null;
-        relationTagsWidth = totalBadgesSpan + (arrow ? arrow.offsetWidth : 16) + 64;
-      }
-    }
-
+    // NOTE: "Table note" is strictly EXCLUDED as a basis for dynamic expansion in the hierarchy.
+    // Table notes wrap naturally into multi-line paragraphs and must never inflate the card width.
     const optimalTableWidth = Math.max(
       tableNameWidth,
       maxFieldRowWidth,
-      relationTagsWidth,
       340
     );
     return Math.max(MIN_CARD_WIDTH, Math.min(maxWidth, Math.round(optimalTableWidth)));
@@ -178,20 +166,38 @@ function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewConte
 
   // -------------------------------------------------------------
   // HIERARCHY RANK 3: Relationship Details View
-  // Base width on the right side of the right relation-endpoint-badge
+  // Base width on the badges and arrow, ensuring zero horizontal scrollbar
   // -------------------------------------------------------------
+  const isRelationDetails = activeView?.isRelationDetails ?? Boolean(
+    card.querySelector(".details-card-eyebrow")?.textContent?.includes("RELATIONSHIP")
+  );
   const tagsContainer = card.querySelector(".relation-header-tags") as HTMLElement | null;
-  if (tagsContainer) {
-    const badges = tagsContainer.querySelectorAll(".relation-endpoint-badge");
-    if (badges.length > 0) {
-      let totalBadgesSpan = 0;
-      badges.forEach((b) => {
-        totalBadgesSpan += (b as HTMLElement).offsetWidth;
-      });
-      const arrow = tagsContainer.querySelector(".relation-flow-arrow") as HTMLElement | null;
-      const arrowWidth = arrow ? arrow.offsetWidth : 16;
-      const targetWidth = totalBadgesSpan + arrowWidth + 64;
-      return Math.max(MIN_CARD_WIDTH, Math.min(maxWidth, Math.round(targetWidth)));
+  if (isRelationDetails || tagsContainer) {
+    if (tagsContainer) {
+      const badges = tagsContainer.querySelectorAll(".relation-endpoint-badge");
+      if (badges.length > 0) {
+        let totalBadgesSpan = 0;
+        badges.forEach((b) => {
+          const badgeEl = b as HTMLElement;
+          const codeEl = badgeEl.querySelector(".relation-table-code") as HTMLElement | null;
+          const fieldEl = badgeEl.querySelector(".relation-field-name") as HTMLElement | null;
+          const intrinsicTextWidth = Math.max(
+            getIntrinsicTextWidth(codeEl),
+            getIntrinsicTextWidth(fieldEl)
+          );
+          // Each badge padding (20px) + border (2px) + cushion (2px) = 24px
+          const badgeSpan = Math.max(badgeEl.offsetWidth, intrinsicTextWidth + 24);
+          totalBadgesSpan += badgeSpan;
+        });
+        const arrow = tagsContainer.querySelector(".relation-flow-arrow") as HTMLElement | null;
+        const arrowWidth = arrow ? Math.max(arrow.offsetWidth, 14) : 14;
+        // Total badges span + arrow + gaps (16px) + card body padding (32px) + card border (2px) + buffer (4px) = 54px
+        const calculatedWidth = totalBadgesSpan + arrowWidth + 54;
+        // Also compare against natural tagsContainer scrollWidth (scrollWidth + 38px padding/border)
+        const naturalWidth = tagsContainer.scrollWidth > 0 ? tagsContainer.scrollWidth + 38 : calculatedWidth;
+        const targetWidth = Math.max(calculatedWidth, naturalWidth);
+        return Math.max(MIN_CARD_WIDTH, Math.min(maxWidth, Math.round(targetWidth)));
+      }
     }
   }
 
@@ -244,6 +250,9 @@ interface DetailsCardProps {
   onInspect: (id: string, field?: string) => void;
   onClear: () => void;
   onTableColorChange?: (tableId: string, color: string) => void;
+  isPersonalColor?: boolean;
+  onResetTableColor?: (tableId: string) => void;
+  onCommitTableColorToDbml?: (tableId: string, color: string) => void;
   remarks?: Record<string, string>;
   canEditRemarks?: boolean;
   onRemarkChange?: (targetType: "table" | "field", targetName: string, text: string) => void;
@@ -254,6 +263,18 @@ interface DetailsCardProps {
   onDeleteField?: (tableId: string, fieldName: string) => void;
   isAddingFieldProp?: boolean;
   onSetIsAddingField?: (isAdding: boolean) => void;
+  onDeleteRelation?: (relation: SchemaRelation) => void;
+  onReconnectRelation?: (
+    relation: SchemaRelation,
+    newParams: {
+      sourceTable: string;
+      sourceField: string;
+      targetTable: string;
+      targetField: string;
+      type: ">" | "<" | "-" | "<>";
+    }
+  ) => void;
+  onActiveFormChange?: (isActive: boolean) => void;
 }
 
 export function DetailsCard(props: DetailsCardProps) {
@@ -268,6 +289,9 @@ export function DetailsCard(props: DetailsCardProps) {
     onInspect,
     onClear,
     onTableColorChange,
+    isPersonalColor = false,
+    onResetTableColor,
+    onCommitTableColorToDbml,
     remarks = {},
     canEditRemarks = false,
     onRemarkChange,
@@ -278,6 +302,9 @@ export function DetailsCard(props: DetailsCardProps) {
     onDeleteField,
     isAddingFieldProp,
     onSetIsAddingField,
+    onDeleteRelation,
+    onReconnectRelation,
+    onActiveFormChange,
   } = props;
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [editingRemark, setEditingRemark] = useState(false);
@@ -345,6 +372,11 @@ export function DetailsCard(props: DetailsCardProps) {
   const [localIsAddingField, setLocalIsAddingField] = useState(false);
   const [editingFieldItem, setEditingFieldItem] = useState<SchemaField | null>(null);
   const [deletingFieldItem, setDeletingFieldItem] = useState<SchemaField | null>(null);
+  const [isDeletingRelation, setIsDeletingRelation] = useState(false);
+  const [isEditingRelation, setIsEditingRelation] = useState(false);
+  const [reconnectType, setReconnectType] = useState<">" | "<" | "-" | "<>">(">");
+  const [reconnectTargetTable, setReconnectTargetTable] = useState<string>("");
+  const [reconnectTargetField, setReconnectTargetField] = useState<string>("");
   const cardRef = useRef<HTMLElement | null>(null);
 
   const isAddingField = isAddingFieldProp !== undefined ? isAddingFieldProp : localIsAddingField;
@@ -357,13 +389,61 @@ export function DetailsCard(props: DetailsCardProps) {
     // Reset temporary states and manual drag overrides on table/field/relation selection change
     setEditingFieldItem(null);
     setDeletingFieldItem(null);
+    setIsDeletingRelation(false);
+    setIsEditingRelation(false);
     setIsManualExpandedWidth(false);
     setUserCustomExpandedWidth(null);
   }, [selectedTable, selectedField, selectedRelation]);
 
+  const isSubformActive = Boolean(
+    isAddingField ||
+    editingFieldItem ||
+    deletingFieldItem ||
+    isEditingRelation ||
+    isDeletingRelation
+  );
+
+  useEffect(() => {
+    onActiveFormChange?.(isSubformActive);
+  }, [isSubformActive, onActiveFormChange]);
+
+  const handleCloseCard = () => {
+    if (isAddingField) {
+      setIsAddingField(false);
+      return;
+    }
+    if (editingFieldItem) {
+      setEditingFieldItem(null);
+      return;
+    }
+    if (deletingFieldItem) {
+      setDeletingFieldItem(null);
+      return;
+    }
+    if (isEditingRelation) {
+      setIsEditingRelation(false);
+      return;
+    }
+    if (isDeletingRelation) {
+      setIsDeletingRelation(false);
+      return;
+    }
+    onClear();
+  };
+
   const table = schema.tables.find((item) => item.id === selectedTable);
   const field = table?.fields.find((item) => item.name === selectedField);
   const relation = schema.relations.find((item) => item.id === selectedRelation);
+  const relationTargetTable = relation
+    ? schema.tables.find(
+        (t) => t.id === relation.target.tableId || t.name.toLowerCase() === relation.target.tableId.toLowerCase()
+      )
+    : undefined;
+  const relationTargetField = relation && relationTargetTable
+    ? relationTargetTable.fields.find(
+        (f) => relation.target.fieldNames.includes(f.name)
+      )
+    : undefined;
   const isTableDetails = Boolean(table && !field && !relation && !isAddingField && !editingFieldItem);
   const isFieldEditor = Boolean(isAddingField || editingFieldItem);
   const isRelationDetails = Boolean(relation && !table);
@@ -631,7 +711,7 @@ export function DetailsCard(props: DetailsCardProps) {
   return (
     <aside
       ref={cardRef}
-      className={`floating-details-card nodrag nopan ${isDragging ? "is-dragging" : ""} ${isResizing ? "is-resizing" : ""} ${isResetting ? "is-resetting" : ""} ${isExpanded ? "is-expanded-mode" : ""}`}
+      className={`floating-details-card nodrag nopan ${isDragging ? "is-dragging" : ""} ${isResizing ? "is-resizing" : ""} ${isResetting ? "is-resetting" : ""} ${isExpanded ? "is-expanded is-expanded-mode" : ""}`}
       style={{
         width: `${cardWidth}px`,
         ...(position
@@ -667,6 +747,60 @@ export function DetailsCard(props: DetailsCardProps) {
           </span>
         </div>
         <div className="details-header-actions">
+          {relation && !isEditingRelation && !isDeletingRelation && (
+            <>
+              {onReconnectRelation && (
+                <button
+                  type="button"
+                  className="icon-button details-action-btn reconnect-btn"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    const initialTargetTable = relationTargetTable?.name || schema.tables[0]?.name || "";
+                    setReconnectTargetTable(initialTargetTable);
+                    const t = schema.tables.find(
+                      (tbl) => tbl.name.toLowerCase() === initialTargetTable.toLowerCase()
+                    );
+                    setReconnectTargetField(
+                      relationTargetField?.name ||
+                      relation.target.fieldNames[0] ||
+                      (t?.fields[0]?.name ?? "")
+                    );
+                    let currentType: ">" | "<" | "-" | "<>" = ">";
+                    if (relation.source.cardinality === "*" && relation.target.cardinality === "*") {
+                      currentType = "<>";
+                    } else if (relation.source.cardinality === "1" && relation.target.cardinality === "1") {
+                      currentType = "-";
+                    } else if (relation.source.cardinality === "1" && relation.target.cardinality === "*") {
+                      currentType = "<";
+                    }
+                    setReconnectType(currentType);
+                    setIsEditingRelation(true);
+                    setIsDeletingRelation(false);
+                  }}
+                  title="Reconnect relationship to another table/column or change link type"
+                  aria-label="Reconnect relationship"
+                >
+                  <Link2 size={13} />
+                </button>
+              )}
+              {onDeleteRelation && (
+                <button
+                  type="button"
+                  className="icon-button details-action-btn disconnect-btn"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setIsDeletingRelation(true);
+                    setIsEditingRelation(false);
+                  }}
+                  title="Disconnect foreign key reference"
+                  aria-label="Disconnect relationship"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+              <span className="details-header-separator" />
+            </>
+          )}
           <button
             className={`icon-button details-expand-btn ${isExpanded ? "is-active" : ""}`}
             onClick={(event) => {
@@ -694,7 +828,7 @@ export function DetailsCard(props: DetailsCardProps) {
             className="icon-button details-close-btn"
             onClick={(event) => {
               event.stopPropagation();
-              onClear();
+              handleCloseCard();
             }}
             aria-label="Close details"
             title="Close details"
@@ -765,7 +899,23 @@ export function DetailsCard(props: DetailsCardProps) {
             {!field && showColorPicker && onTableColorChange && (
               <div className="details-color-picker-section">
                 <div className="details-color-picker-header">
-                  <span>HEADER COLOR</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span>HEADER COLOR</span>
+                    {isPersonalColor && (
+                      <span
+                        style={{
+                          fontSize: "10px",
+                          background: "var(--accent-subtle)",
+                          color: "var(--accent-strong)",
+                          padding: "1px 6px",
+                          borderRadius: "4px",
+                          fontWeight: 600,
+                        }}
+                      >
+                        Personal
+                      </span>
+                    )}
+                  </div>
                   <div className="color-input-wrap">
                     <input
                       type="color"
@@ -793,6 +943,66 @@ export function DetailsCard(props: DetailsCardProps) {
                     </button>
                   ))}
                 </div>
+                {isPersonalColor && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      marginTop: "10px",
+                      paddingTop: "8px",
+                      borderTop: "1px solid var(--border)",
+                      gap: "8px",
+                    }}
+                  >
+                    {onResetTableColor && (
+                      <button
+                        type="button"
+                        onClick={() => onResetTableColor(table.id)}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          padding: "4px 8px",
+                          fontSize: "11px",
+                          cursor: "pointer",
+                          background: "var(--surface)",
+                          border: "1px solid var(--border)",
+                          borderRadius: "4px",
+                          color: "var(--muted)",
+                          fontWeight: 500,
+                        }}
+                        title="Revert back to schema's canonical DBML color"
+                      >
+                        <RotateCcw size={11} />
+                        <span>Reset to default</span>
+                      </button>
+                    )}
+                    {onCommitTableColorToDbml && (
+                      <button
+                        type="button"
+                        onClick={() => onCommitTableColorToDbml(table.id, table.color)}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          padding: "4px 8px",
+                          fontSize: "11px",
+                          cursor: "pointer",
+                          background: "var(--surface-subtle)",
+                          border: "1px solid var(--border)",
+                          borderRadius: "4px",
+                          color: "var(--text)",
+                          fontWeight: 500,
+                        }}
+                        title="Set as shared default header color in DBML for all users"
+                      >
+                        <Globe size={11} />
+                        <span>Set as DBML default</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -906,7 +1116,7 @@ export function DetailsCard(props: DetailsCardProps) {
                         autoFocus
                         value={remarkInput}
                         onChange={(e) => setRemarkInput(e.target.value)}
-                        style={{ width: '100%', minHeight: '60px', padding: '8px', borderRadius: '4px', border: '1px solid var(--accent)', background: 'var(--surface)', color: 'var(--text)', fontSize: '13px', resize: 'vertical' }}
+                        style={{ width: '100%', boxSizing: 'border-box', minHeight: '60px', padding: '8px', borderRadius: '4px', border: '1px solid var(--accent)', background: 'var(--surface)', color: 'var(--text)', fontSize: '13px', resize: 'vertical' }}
                         placeholder="Add your note here..."
                       />
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
@@ -1086,8 +1296,12 @@ export function DetailsCard(props: DetailsCardProps) {
         )}
 
         {relation && (() => {
-          const sourceTable = schema.tables.find((t) => t.id === relation.source.tableId);
-          const targetTable = schema.tables.find((t) => t.id === relation.target.tableId);
+          const sourceTable = schema.tables.find(
+            (t) => t.id === relation.source.tableId || t.name.toLowerCase() === relation.source.tableId.toLowerCase()
+          );
+          const targetTable = schema.tables.find(
+            (t) => t.id === relation.target.tableId || t.name.toLowerCase() === relation.target.tableId.toLowerCase()
+          );
           const sourceField = sourceTable?.fields.find((f) => f.name === relation.source.fieldNames[0]);
           const targetField = targetTable?.fields.find((f) => f.name === relation.target.fieldNames[0]);
           const sourceCard = resolveCardinalityType(relation.source.cardinality, sourceField?.notNull);
@@ -1137,6 +1351,154 @@ export function DetailsCard(props: DetailsCardProps) {
                 <span>→</span>
                 <span>{cardinalityLabel(displayTarget.card)}</span>
               </div>
+
+              {isDeletingRelation ? (
+                <div className="relation-delete-confirm-box">
+                  <div className="delete-confirm-message">
+                    <AlertTriangle size={15} className="delete-confirm-icon" />
+                    <span>
+                      Disconnect relationship between <strong>{sourceTable?.name || relation.source.tableId}</strong> and <strong>{targetTable?.name || relation.target.tableId}</strong>?
+                    </span>
+                  </div>
+                  <p className="delete-confirm-subtext">This removes the reference constraint from DBML.</p>
+                  <div className="delete-confirm-actions">
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      onClick={() => setIsDeletingRelation(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="button danger small"
+                      onClick={() => {
+                        onDeleteRelation?.(relation);
+                        setIsDeletingRelation(false);
+                      }}
+                    >
+                      <Trash2 size={12} />
+                      <span>Confirm Disconnect</span>
+                    </button>
+                  </div>
+                </div>
+              ) : isEditingRelation ? (
+                <form
+                  className="relation-reconnect-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!reconnectTargetTable || !reconnectTargetField) return;
+                    const finalSourceName = sourceTable ? sourceTable.name : (relation.source.tableId.split("::")[1] || relation.source.tableId);
+                    const finalSourceField = sourceField ? sourceField.name : (relation.source.fieldNames[0] || "");
+                    onReconnectRelation?.(relation, {
+                      sourceTable: finalSourceName,
+                      sourceField: finalSourceField,
+                      targetTable: reconnectTargetTable,
+                      targetField: reconnectTargetField,
+                      type: reconnectType,
+                    });
+                    setIsEditingRelation(false);
+                  }}
+                >
+                  <div className="relation-reconnect-header">
+                    <h4>Reconnect Relationship</h4>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      onClick={() => setIsEditingRelation(false)}
+                      title="Cancel"
+                      aria-label="Cancel reconnect"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+
+                  <div className="form-group">
+                    <label>Source Column (Origin)</label>
+                    <div className="reconnect-endpoint-display">
+                      <code>
+                        {sourceTable ? displayTableName(sourceTable) : relation.source.tableId}.{sourceField?.name || relation.source.fieldNames[0]}
+                      </code>
+                    </div>
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="reconnect-cardinality-select">Relationship Cardinality</label>
+                    <select
+                      id="reconnect-cardinality-select"
+                      className="form-control form-select"
+                      value={reconnectType}
+                      onChange={(e) => setReconnectType(e.target.value as ">" | "<" | "-" | "<>")}
+                    >
+                      <option value="-">One-to-one ( - )</option>
+                      <option value="<">One-to-many ( &lt; )</option>
+                      <option value=">">Many-to-one ( &gt; )</option>
+                      <option value="<>">Many-to-many ( &lt;&gt; )</option>
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="reconnect-target-table">Target Table</label>
+                    <select
+                      id="reconnect-target-table"
+                      className="form-control"
+                      value={reconnectTargetTable}
+                      onChange={(e) => {
+                        const newTblName = e.target.value;
+                        setReconnectTargetTable(newTblName);
+                        const t = schema.tables.find(
+                          (tbl) => tbl.name.toLowerCase() === newTblName.toLowerCase()
+                        );
+                        if (t && t.fields.length > 0) {
+                          const pk = t.fields.find((f) => f.primaryKey);
+                          setReconnectTargetField(pk ? pk.name : t.fields[0].name);
+                        }
+                      }}
+                    >
+                      {schema.tables.map((tbl) => (
+                        <option key={tbl.id} value={tbl.name}>
+                          {displayTableName(tbl)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="reconnect-target-field">Target Column</label>
+                    <select
+                      id="reconnect-target-field"
+                      className="form-control"
+                      value={reconnectTargetField}
+                      onChange={(e) => setReconnectTargetField(e.target.value)}
+                    >
+                      {(() => {
+                        const t = schema.tables.find(
+                          (tbl) => tbl.name.toLowerCase() === reconnectTargetTable.toLowerCase()
+                        );
+                        return (t?.fields || []).map((f) => (
+                          <option key={f.name} value={f.name}>
+                            {f.name} ({f.type}){f.primaryKey ? " [PK]" : ""}
+                          </option>
+                        ));
+                      })()}
+                    </select>
+                  </div>
+
+                  <div className="field-editor-actions">
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      onClick={() => setIsEditingRelation(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className="button primary small">
+                      <Check size={13} />
+                      <span>Save Connection</span>
+                    </button>
+                  </div>
+                </form>
+              ) : null}
               <RelationDestinations relation={relation} schema={schema} onNavigate={onNavigate} />
             </>
           );
