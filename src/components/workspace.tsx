@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, CircleHelp, Code2, Eye, EyeOff, FileCode2, FolderOpen, GitBranch, GitPullRequest, LayoutGrid, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal, Table2, Upload, X, Pencil, Lock, Unlock, Pin, PinOff, Link2, Unlink, Layers, KeyRound, Undo2, Redo2, Plus, History } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, CircleHelp, Code2, Eye, EyeOff, FileCode2, FolderOpen, GitBranch, GitPullRequest, LayoutGrid, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal, Table2, Upload, X, Pencil, Lock, Unlock, Pin, PinOff, Link2, Unlink, Layers, KeyRound, Undo2, Redo2, Plus, History, Shuffle, Sparkles, Palette } from "lucide-react";
 import { Diagram, motionDuration, type DiagramInstance } from "./diagram";
 import { DetailsCard } from "./details-card";
 import { Explorer } from "./explorer";
@@ -16,18 +16,22 @@ import { TableEditorModal } from "./table-editor-modal";
 import { VersionHistoryDialog } from "./version-history-dialog";
 import { AuthModal } from "./auth-modal";
 import { ChangePasswordModal } from "./change-password-modal";
+import { AdminUsersModal } from "./admin-users-modal";
+import { DataDictionary } from "./data-dictionary";
+import { CatalogView } from "./catalog-view";
 import { layoutSchema } from "@/lib/layout";
 import { SAMPLE_NAME, SAMPLE_SOURCE } from "@/lib/sample";
 import { decodeWorkspace, INITIAL_WORKSPACE, STORAGE_KEY, type SavedWorkspace } from "@/lib/storage";
 import { MAX_SOURCE_BYTES, TABLE_WIDTH, tableHeight, getLinkedTableIds, getTableVisibleFields, DEFAULT_SETTINGS, type DiagramSchema, type ParseError, type ParseResult, type Positions, type ViewerSettings, type TableDisplayMode, type SchemaRelation, type SchemaTable } from "@/lib/schema";
 import { updateTableHeaderColor, parseDbml } from "@/lib/parse-dbml";
 import { addFieldToTable, updateFieldInTable, deleteFieldFromTable, addTableToSchema, deleteTableFromSchema, deleteRelationshipFromSchema, reconnectRelationshipInSchema, type FieldInput, type TableInput } from "@/lib/dbml-fields";
+import { generateRandomizedTableColors, getRandomHeaderColor } from "@/lib/colors";
 
 const SourceEditor = dynamic(() => import("./source-editor"), { ssr: false, loading: () => <div className="source-panel panel-loading">Loading editor…</div> });
 const EMPTY_SCHEMA: DiagramSchema = { tables: [], relations: [] };
 
 export function Workspace() {
-  const [viewMode, setViewMode] = useState<"dashboard" | "diagram">("dashboard");
+  const [viewMode, setViewMode] = useState<"dashboard" | "diagram" | "dictionary" | "catalog">("dashboard");
   const [availableSchemas, setAvailableSchemas] = useState<any[]>([]);
   const [currentSchema, setCurrentSchema] = useState<any>(null);
   const [remarks, setRemarks] = useState<Record<string, string>>({});
@@ -35,6 +39,7 @@ export function Workspace() {
   const [authChecked, setAuthChecked] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
+  const [showAdminUsersModal, setShowAdminUsersModal] = useState(false);
   const [authModalPrompt, setAuthModalPrompt] = useState<string | undefined>(undefined);
   const [document, setDocument] = useState<SavedWorkspace>(INITIAL_WORKSPACE);
   const [schema, setSchema] = useState<DiagramSchema>(EMPTY_SCHEMA);
@@ -492,6 +497,31 @@ export function Workspace() {
     );
     setStatus(`Centered ${node.data.table.name}${fieldName ? ` (${fieldName})` : ""} at ${latestDocument.current.settings.jumpZoom}% zoom.`);
   }, []);
+
+  const handleNavigateFromDictionary = useCallback(
+    (tableIdOrName: string, fieldName?: string) => {
+      const targetTable = schema.tables.find(
+        (t) =>
+          t.id.toLowerCase() === tableIdOrName.toLowerCase() ||
+          t.name.toLowerCase() === tableIdOrName.toLowerCase()
+      );
+
+      setViewMode("diagram");
+      try {
+        localStorage.setItem("schema:viewMode", "diagram");
+      } catch {}
+
+      if (targetTable) {
+        setSelectedTable(targetTable.id);
+        setSelectedField(fieldName ?? null);
+        setSelectedRelation(null);
+        setTimeout(() => {
+          navigate(targetTable.id, fieldName);
+        }, 120);
+      }
+    },
+    [schema.tables, navigate]
+  );
   const selectRelation = useCallback((id: string) => { setSelectedRelation(id); setSelectedTable(null); setSelectedField(null); }, []);
   const clearSelection = useCallback(() => {
     if (isAddingField || isCardFormActive) {
@@ -1088,6 +1118,77 @@ export function Workspace() {
     [schema.tables, document.source, mutateSource, resetTableColorPreference]
   );
 
+  const randomizeAllTableColors = useCallback(async () => {
+    if (!schema.tables || schema.tables.length === 0) return;
+
+    const schemaKey = currentSchema?.id || document.name;
+    const tableNames = schema.tables.map((t) => t.name);
+    const generatedColors = generateRandomizedTableColors(tableNames);
+
+    const colorPrefMap: Record<string, string> = {};
+    schema.tables.forEach((t) => {
+      const assignedColor = generatedColors[t.name] || getRandomHeaderColor();
+      colorPrefMap[t.name] = assignedColor;
+      colorPrefMap[t.id] = assignedColor;
+    });
+
+    // 1. Update in-memory user preferences state & ref
+    setUserPreferences((prev) => {
+      const existingSchemaColors = { ...(prev.table_colors[schemaKey] || {}) };
+      const nextMap = {
+        ...prev.table_colors,
+        [schemaKey]: {
+          ...existingSchemaColors,
+          ...colorPrefMap,
+        },
+      };
+      userPreferencesRef.current = { ...prev, table_colors: nextMap };
+      return {
+        ...prev,
+        table_colors: nextMap,
+      };
+    });
+
+    // 2. Update visual schema tables in-memory
+    setSchema((prev) => ({
+      ...prev,
+      tables: prev.tables.map((t) => {
+        const newColor = colorPrefMap[t.name] || t.color;
+        return { ...t, color: newColor };
+      }),
+    }));
+
+    // 3. Persist to SQLite user_preferences
+    void fetch("/api/user-preferences", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_id: currentUser?.id,
+        table_colors: {
+          [schemaKey]: colorPrefMap,
+        },
+      }),
+    });
+
+    // 4. Update the DBML source so randomized colors also persist in the canonical schema & export
+    try {
+      let updatedSource = document.source;
+      for (const t of schema.tables) {
+        const col = colorPrefMap[t.name];
+        if (col) {
+          updatedSource = updateTableHeaderColor(updatedSource, t.name, col);
+        }
+      }
+      if (updatedSource !== document.source) {
+        await mutateSource(updatedSource, "Randomized table header colors across schema");
+      }
+    } catch (err) {
+      console.error("Failed to update DBML source for randomized colors:", err);
+    }
+
+    setStatus(`Randomized header colors for ${schema.tables.length} tables (persisted).`);
+  }, [schema.tables, currentSchema?.id, document.name, document.source, currentUser?.id, mutateSource]);
+
   const handleAddField = useCallback(
     async (tableId: string, fieldData: FieldInput) => {
       const table = schema.tables.find((t) => t.id === tableId);
@@ -1347,6 +1448,11 @@ export function Workspace() {
       loadUserPreferences(user.id);
       fetchSchemas();
       setStatus(`Signed in as ${user.name}`);
+      setViewMode("dashboard");
+      setDashboardTab("schemas");
+      try {
+        localStorage.setItem("schema:viewMode", "dashboard");
+      } catch {}
       try {
         const channel = new BroadcastChannel("schema_user_channel");
         channel.postMessage({ type: "USER_LOGGED_IN", user });
@@ -1558,6 +1664,21 @@ export function Workspace() {
       </button>
     );
 
+    if (schema.tables.length > 0) {
+      items.push(
+        <button
+          key="randomize-colors"
+          className="button ghost small"
+          onClick={() => void randomizeAllTableColors()}
+          disabled={busy}
+          title="Randomize table header colors across schema (persisted)"
+        >
+          <Shuffle size={15} />
+          <span className="toolbar-button-label">Randomize colors</span>
+        </button>
+      );
+    }
+
     items.push(
       <button
         key="editor"
@@ -1612,7 +1733,8 @@ export function Workspace() {
     busy,
     fitDiagram,
     showEditor,
-    dirty
+    dirty,
+    randomizeAllTableColors,
   ]);
 
   const TOOLBAR_PAGE_SIZE = 4;
@@ -1641,6 +1763,18 @@ export function Workspace() {
         setViewMode("dashboard");
         try { localStorage.setItem("schema:viewMode", "dashboard"); } catch {}
       }}
+      onDiagramClick={() => {
+        setViewMode("diagram");
+        try { localStorage.setItem("schema:viewMode", "diagram"); } catch {}
+      }}
+      onDictionaryClick={() => {
+        setViewMode("dictionary");
+        try { localStorage.setItem("schema:viewMode", "dictionary"); } catch {}
+      }}
+      onCatalogClick={() => {
+        setViewMode("catalog");
+        try { localStorage.setItem("schema:viewMode", "catalog"); } catch {}
+      }}
       viewMode={viewMode}
       latestVersion={latestVersion}
       isSavingVersion={isSavingVersion}
@@ -1648,7 +1782,13 @@ export function Workspace() {
       currentUser={currentUser}
       onUserChange={(newUser) => {
         setCurrentUser(newUser);
-        if (newUser) loadUserPreferences(newUser.id);
+        if (newUser) {
+          loadUserPreferences(newUser.id);
+          fetchSchemas();
+          setViewMode("dashboard");
+          setDashboardTab("schemas");
+          try { localStorage.setItem("schema:viewMode", "dashboard"); } catch {}
+        }
       }}
       onOpenAuth={() => {
         setAuthModalPrompt(undefined);
@@ -1657,6 +1797,7 @@ export function Workspace() {
       onLogout={handleLogout}
       onOpenSettings={() => settingsDialog.current?.showModal()}
       onOpenChangePassword={() => setShowChangePasswordModal(true)}
+      onOpenAdminUsers={() => setShowAdminUsersModal(true)}
     />
 
     {!currentUser && authChecked ? (
@@ -1715,70 +1856,84 @@ export function Workspace() {
           setShowAuthModal(true);
         }}
       />
+    ) : viewMode === "dictionary" ? (
+      <DataDictionary
+        schema={schema}
+        schemaName={currentSchema?.name || document.name.replace(/\.dbml$/i, "")}
+        onNavigateToTable={handleNavigateFromDictionary}
+      />
+    ) : viewMode === "catalog" ? (
+      <CatalogView
+        currentUser={currentUser}
+        currentSchemaId={currentSchema?.id}
+        onNavigateToTable={handleNavigateFromDictionary}
+      />
     ) : (
       <main className={`workspace-body ${showExplorer ? "" : "explorer-hidden"} ${showEditor && editorMode === "docked" ? "editor-open" : ""} ${mobileExplorer ? "mobile-explorer-open" : ""}`}>
         {showExplorer && <Explorer schema={schema} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onNavigate={navigate} onInspect={inspect} onRelationSelect={selectRelation} onClear={clearSelection} onClose={() => setMobileExplorer(false)} onAddTable={() => setShowAddTableModal(true)} />}
         <section className="main-panel" id="diagram-workspace" tabIndex={-1}>
-          <div className="workspace-titlebar">
-            <div>
-              <div className="eyebrow">YOUR DATABASE, CONNECTED</div>
-              {isEditingName ? (
-                <div className="schema-rename-form">
-                  <input
-                    autoFocus
-                    type="text"
-                    value={editedName}
-                    onChange={(e) => setEditedName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleRenameSchema();
-                      if (e.key === "Escape") setIsEditingName(false);
-                    }}
-                    className="schema-rename-input"
-                    placeholder="Enter schema name..."
-                  />
-                  <button className="icon-button rename-save-btn" onClick={handleRenameSchema} title="Save schema name" aria-label="Save schema name">
-                    <Check size={16} />
-                  </button>
-                  <button className="icon-button rename-cancel-btn" onClick={() => setIsEditingName(false)} title="Cancel rename" aria-label="Cancel rename">
-                    <X size={16} />
-                  </button>
-                </div>
-              ) : (
-                <div className="schema-title-container">
-                  <h1>{document.name.replace(/\.dbml$/i, "").replace(/[_-]/g, " ")}<span className="file-type">.dbml</span></h1>
-                  {currentSchema && (
-                    <button
-                      className="icon-button rename-trigger-btn"
-                      onClick={() => {
-                        setEditedName(currentSchema.name || document.name.replace(/\.dbml$/i, ""));
-                        setIsEditingName(true);
+          {showExplorer && (
+            <div className="workspace-titlebar">
+              <div>
+                <div className="eyebrow">YOUR DATABASE, CONNECTED</div>
+                {isEditingName ? (
+                  <div className="schema-rename-form">
+                    <input
+                      autoFocus
+                      type="text"
+                      value={editedName}
+                      onChange={(e) => setEditedName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleRenameSchema();
+                        if (e.key === "Escape") setIsEditingName(false);
                       }}
-                      title="Rename schema"
-                      aria-label="Rename schema"
-                    >
-                      <Pencil size={15} />
+                      className="schema-rename-input"
+                      placeholder="Enter schema name..."
+                    />
+                    <button className="icon-button rename-save-btn" onClick={handleRenameSchema} title="Save schema name" aria-label="Save schema name">
+                      <Check size={16} />
                     </button>
-                  )}
-                </div>
-              )}
-              <p>Every table has a place. Every connection tells a story.</p>
+                    <button className="icon-button rename-cancel-btn" onClick={() => setIsEditingName(false)} title="Cancel rename" aria-label="Cancel rename">
+                      <X size={16} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="schema-title-container">
+                    <h1>{document.name.replace(/\.dbml$/i, "").replace(/[_-]/g, " ")}<span className="file-type">.dbml</span></h1>
+                    {currentSchema && (
+                      <button
+                        className="icon-button rename-trigger-btn"
+                        onClick={() => {
+                          setEditedName(currentSchema.name || document.name.replace(/\.dbml$/i, ""));
+                          setIsEditingName(true);
+                        }}
+                        title="Rename schema"
+                        aria-label="Rename schema"
+                      >
+                        <Pencil size={15} />
+                      </button>
+                    )}
+                  </div>
+                )}
+                <p>Every table has a place. Every connection tells a story.</p>
+              </div>
+              <div className="document-actions">
+                {currentSchema?.is_source_of_truth === 0 && (
+                  <button
+                    className="button button-pr"
+                    onClick={() => prDialog.current?.showModal()}
+                    title="Submit Pull Request to Canonical Schema"
+                  >
+                    <GitPullRequest size={14} />
+                    <span className="button-label">Submit PR</span>
+                    <span className="pr-badge">Fork</span>
+                  </button>
+                )}
+                <button className="button secondary" onClick={downloadSource}><ArrowDownToLine size={15} /><span className="button-label">Export</span></button>
+                <button className="button primary" onClick={() => fileInput.current?.click()} disabled={busy}><Upload size={15} /><span className="button-label">Import DBML</span></button>
+              </div>
             </div>
-            <div className="document-actions">
-              {currentSchema?.is_source_of_truth === 0 && (
-                <button
-                  className="button button-pr"
-                  onClick={() => prDialog.current?.showModal()}
-                  title="Submit Pull Request to Canonical Schema"
-                >
-                  <GitPullRequest size={14} />
-                  <span className="button-label">Submit PR</span>
-                  <span className="pr-badge">Fork</span>
-                </button>
-              )}
-              <button className="button secondary" onClick={downloadSource}><ArrowDownToLine size={15} /><span className="button-label">Export</span></button>
-              <button className="button primary" onClick={() => fileInput.current?.click()} disabled={busy}><Upload size={15} /><span className="button-label">Import DBML</span></button>
-            </div>
-          </div>
+          )}
           <div className="diagram-shell">
             <div className="diagram-toolbar">
               <div className="toolbar-left">
@@ -1849,17 +2004,31 @@ export function Workspace() {
                       <ChevronRight size={15} />
                     </button>
                   )}
-                  {totalToolbarPages > 1 && (
-                    <div className="toolbar-pagination-dots" title={`Page ${currentToolbarPage + 1} of ${totalToolbarPages}`}>
-                      {Array.from({ length: totalToolbarPages }).map((_, idx) => (
-                        <span
-                          key={idx}
-                          className={`toolbar-dot ${idx === currentToolbarPage ? "active" : ""}`}
-                          onClick={() => setToolbarPage(idx)}
-                        />
-                      ))}
-                    </div>
-                  )}
+                  {totalToolbarPages > 1 && (() => {
+                    let visiblePages: number[];
+                    if (totalToolbarPages <= 3) {
+                      visiblePages = Array.from({ length: totalToolbarPages }, (_, i) => i);
+                    } else if (currentToolbarPage === 0) {
+                      visiblePages = [0, 1, 2];
+                    } else if (currentToolbarPage === totalToolbarPages - 1) {
+                      visiblePages = [totalToolbarPages - 3, totalToolbarPages - 2, totalToolbarPages - 1];
+                    } else {
+                      visiblePages = [currentToolbarPage - 1, currentToolbarPage, currentToolbarPage + 1];
+                    }
+
+                    return (
+                      <div className="toolbar-pagination-dots" title={`Page ${currentToolbarPage + 1} of ${totalToolbarPages}`}>
+                        {visiblePages.map((pageIdx) => (
+                          <span
+                            key={pageIdx}
+                            className={`toolbar-dot ${pageIdx === currentToolbarPage ? "active" : ""}`}
+                            onClick={() => setToolbarPage(pageIdx)}
+                            title={`Jump to page ${pageIdx + 1} of ${totalToolbarPages}`}
+                          />
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -1914,6 +2083,7 @@ export function Workspace() {
                     }
                     onResetTableColor={resetTableColorPreference}
                     onCommitTableColorToDbml={commitTableColorToDbml}
+                    onRandomizeAllColors={randomizeAllTableColors}
                     remarks={remarks}
                     canEditRemarks={currentSchema?.owner_id === currentUser?.id}
                     onRemarkChange={handleRemarkChange}
@@ -2003,6 +2173,11 @@ export function Workspace() {
     <ChangePasswordModal
       isOpen={showChangePasswordModal}
       onClose={() => setShowChangePasswordModal(false)}
+    />
+    <AdminUsersModal
+      isOpen={showAdminUsersModal}
+      onClose={() => setShowAdminUsersModal(false)}
+      currentUserId={currentUser?.id}
     />
   </div>;
 }

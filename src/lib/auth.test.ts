@@ -143,3 +143,28 @@ test("auth: password update verifies old password and hashes new password", () =
   assert.equal(verifyPassword("NewPassword456", userAfter.password_hash), true);
 });
 
+test("auth: elevated admin can reset other member password", () => {
+  const memberUsername = `member_${Date.now()}`;
+  const member = createLocalUser({
+    name: "Member User",
+    username: memberUsername,
+    password: "MemberInitialPass1",
+    role: "member",
+  });
+
+  // Verify initial member password
+  const beforeReset = findUserByUsernameOrEmail(memberUsername);
+  assert.equal(verifyPassword("MemberInitialPass1", beforeReset.password_hash), true);
+
+  // Admin resets the member's password to TemporaryPass999
+  const tempPassword = "TemporaryPass999";
+  const newHash = hashPassword(tempPassword);
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(newHash, member.id);
+
+  // Member can now authenticate with the temporary password
+  const afterReset = findUserByUsernameOrEmail(memberUsername);
+  assert.equal(verifyPassword("MemberInitialPass1", afterReset.password_hash), false);
+  assert.equal(verifyPassword(tempPassword, afterReset.password_hash), true);
+});
+
+

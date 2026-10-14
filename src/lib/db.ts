@@ -94,7 +94,43 @@ export function initDb() {
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS catalog_items (
+      id TEXT PRIMARY KEY,
+      schema_id TEXT REFERENCES schemas(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'General',
+      tags TEXT NOT NULL DEFAULT '[]',
+      description TEXT NOT NULL DEFAULT '',
+      sql_query TEXT NOT NULL DEFAULT '',
+      involved_tables TEXT NOT NULL DEFAULT '[]',
+      involved_fields TEXT NOT NULL DEFAULT '[]',
+      public_notes TEXT NOT NULL DEFAULT '',
+      created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS catalog_user_notes (
+      id TEXT PRIMARY KEY,
+      catalog_item_id TEXT NOT NULL REFERENCES catalog_items(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      private_note TEXT NOT NULL DEFAULT '',
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(catalog_item_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS catalog_comments (
+      id TEXT PRIMARY KEY,
+      catalog_item_id TEXT NOT NULL REFERENCES catalog_items(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      comment TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE INDEX IF NOT EXISTS idx_schema_versions_lookup ON schema_versions(schema_id, version_number DESC);
+    CREATE INDEX IF NOT EXISTS idx_catalog_category ON catalog_items(category);
+    CREATE INDEX IF NOT EXISTS idx_catalog_user_notes ON catalog_user_notes(catalog_item_id, user_id);
+    CREATE INDEX IF NOT EXISTS idx_catalog_comments ON catalog_comments(catalog_item_id, created_at ASC);
   `);
 
   // Migrate schemas table if missing new columns
@@ -240,6 +276,118 @@ export function initDb() {
     }
   } catch (e) {
     console.error("Baseline version seeding error:", e);
+  }
+
+  // Seed Catalog Items
+  try {
+    const catalogCount = db.prepare("SELECT COUNT(*) as count FROM catalog_items").get() as { count: number };
+    if (catalogCount.count === 0) {
+      const insertCatalog = db.prepare(`
+        INSERT INTO catalog_items (
+          id, schema_id, title, category, tags, description, sql_query, involved_tables, involved_fields, public_notes, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      insertCatalog.run(
+        "cat-repeat-status",
+        "schema-snow",
+        "How to Query Repeat Order / Incident Status",
+        "Status Mapping",
+        JSON.stringify(["status", "repeat", "servicenow", "incidents"]),
+        "Identifies repeat or recurring tickets and evaluates resolution states across ServiceNow incident management tables.\n\n### Business Rules\n- A ticket is deemed a 'repeat' if the same caller logged another ticket within a rolling 30-day window.\n- Tracks both `state` (overall operational state) and `incident_state` (sub-state code).\n\n### Visual Diagram Mapping\nRefer to the `incident` and `sys_user` tables in the ERD to see the caller foreign key reference (`incident.caller_id -> sys_user.sys_id`).",
+        `-- Query repeat incidents and their current workflow state
+SELECT 
+    inc.number AS incident_number,
+    inc.short_description,
+    inc.state AS current_state,
+    inc.incident_state,
+    inc.caller_id,
+    inc.sys_created_on,
+    inc.resolved_at,
+    COUNT(prev.sys_id) AS repeat_count
+FROM incident inc
+LEFT JOIN incident prev 
+    ON prev.caller_id = inc.caller_id 
+    AND prev.sys_created_on < inc.sys_created_on
+    AND prev.sys_created_on >= datetime(inc.sys_created_on, '-30 days')
+WHERE inc.category = 'Order Processing'
+   OR inc.short_description LIKE '%repeat%'
+GROUP BY inc.number, inc.short_description, inc.state, inc.incident_state, inc.caller_id, inc.sys_created_on, inc.resolved_at
+HAVING COUNT(prev.sys_id) > 0
+ORDER BY repeat_count DESC, inc.sys_created_on DESC;`,
+        JSON.stringify(["incident", "sys_user"]),
+        JSON.stringify(["incident.number", "incident.state", "incident.caller_id", "incident.sys_created_on"]),
+        "Use SQLite `datetime(..., '-30 days')` or SQL Server `DATEADD(day, -30, ...)` depending on the target database environment.\n\nImages or architecture diagrams can be referenced here using Markdown `![Workflow Diagram](/diagrams/repeat-flow.png)`.",
+        "user-1"
+      );
+
+      insertCatalog.run(
+        "cat-shipped-mismatch",
+        "schema-snow",
+        "ServiceNow Shipped vs EASA Project Reconciliation",
+        "Reconciliation",
+        JSON.stringify(["reconciliation", "easa", "servicenow", "projects", "shipping"]),
+        "Discrepancy check between ServiceNow Project (`pm_project`) records where delivery/shipping status is marked as 'Shipped', while EASA project delivery remains 'Pending' or unfulfilled.\n\n### Objective\nHighlight integration lag or missing webhook callbacks between the ServiceNow integration layer and EASA fulfillment.",
+        `-- ServiceNow pm_project vs EASA project delivery discrepancy check
+SELECT 
+    sn.number AS snow_project_number,
+    sn.u_tracking_number,
+    sn.u_shipping_status AS snow_shipping_status,
+    sn.u_shipped_date AS snow_shipped_date,
+    ea.id AS easa_project_id,
+    ea.status AS easa_current_status,
+    ea.last_sync_time
+FROM pm_project sn
+INNER JOIN easa_projects ea 
+    ON sn.correlation_id = ea.external_reference_id
+WHERE sn.u_shipping_status = 'Shipped'
+  AND ea.status != 'Delivered'
+ORDER BY sn.u_shipped_date DESC;`,
+        JSON.stringify(["pm_project", "easa_projects"]),
+        JSON.stringify(["pm_project.u_shipping_status", "pm_project.correlation_id", "easa_projects.status"]),
+        "Ensure `correlation_id` is populated in ServiceNow; if empty, match on project title and customer ID.",
+        "user-1"
+      );
+
+      insertCatalog.run(
+        "cat-state-transitions",
+        "schema-snow",
+        "Workflow State Transitions & Turnaround Durations",
+        "Metrics",
+        JSON.stringify(["metrics", "audit", "state", "sla"]),
+        "Calculates time spent in each operational state using ServiceNow Metric Instances (`metric_instance`) or Audit logs.\n\n### Purpose\nIdentifies SLA bottlenecks where tickets linger in 'Awaiting Customer' or 'Pending Vendor' status.",
+        `-- Audit record query for state changes and turnaround duration
+SELECT 
+    m.id AS metric_id,
+    m.id_value AS ticket_number,
+    m.field AS tracked_field,
+    m.value AS state_entered,
+    m.start AS entered_at,
+    m.end AS exited_at,
+    m.duration_seconds
+FROM metric_instance m
+WHERE m.definition = 'State Duration'
+  AND m.start >= datetime('now', '-7 days')
+ORDER BY m.id_value, m.start ASC;`,
+        JSON.stringify(["metric_instance", "task"]),
+        JSON.stringify(["metric_instance.value", "metric_instance.duration_seconds", "task.number"]),
+        "Metric instance tables grow rapidly; always include a date boundary index check.",
+        "user-1"
+      );
+
+      // Seed a public comment on cat-repeat-status
+      db.prepare(`
+        INSERT INTO catalog_comments (id, catalog_item_id, user_id, comment)
+        VALUES (?, ?, ?, ?)
+      `).run(
+        "comment-1",
+        "cat-repeat-status",
+        "user-1",
+        "Verified with Operations: the 30-day rolling window matches standard SLA metrics."
+      );
+    }
+  } catch (e) {
+    console.error("Catalog seeding error:", e);
   }
 }
 
@@ -404,6 +552,374 @@ export function upsertUserPreferences(
     table_colors: nextColors,
     layout_positions: nextPositions,
     updated_at: new Date().toISOString(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Query Catalog & Knowledge Base
+// ---------------------------------------------------------------------------
+
+export interface CatalogItemRecord {
+  id: string;
+  schema_id: string | null;
+  title: string;
+  category: string;
+  tags: string[];
+  description: string;
+  sql_query: string;
+  involved_tables: string[];
+  involved_fields: string[];
+  public_notes: string;
+  created_by: string | null;
+  created_by_name?: string | null;
+  created_at: string;
+  updated_at: string;
+  comment_count?: number;
+  has_user_note?: boolean;
+}
+
+export interface CatalogCommentRecord {
+  id: string;
+  catalog_item_id: string;
+  user_id: string;
+  user_name?: string;
+  comment: string;
+  created_at: string;
+}
+
+export interface CatalogUserNoteRecord {
+  id: string;
+  catalog_item_id: string;
+  user_id: string;
+  private_note: string;
+  updated_at: string;
+}
+
+function safeJsonParse<T>(raw: any, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\w\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .slice(0, 60);
+}
+
+export function getCatalogItems(options?: {
+  schemaId?: string;
+  query?: string;
+  category?: string;
+  userId?: string;
+}): CatalogItemRecord[] {
+  let sql = `
+    SELECT 
+      c.id, c.schema_id, c.title, c.category, c.tags, c.description, c.sql_query,
+      c.involved_tables, c.involved_fields, c.public_notes, c.created_by,
+      c.created_at, c.updated_at,
+      u.name AS created_by_name,
+      (SELECT COUNT(*) FROM catalog_comments WHERE catalog_item_id = c.id) AS comment_count,
+      CASE WHEN (SELECT COUNT(*) FROM catalog_user_notes WHERE catalog_item_id = c.id AND user_id = ?) > 0 THEN 1 ELSE 0 END AS has_user_note
+    FROM catalog_items c
+    LEFT JOIN users u ON c.created_by = u.id
+    WHERE 1=1
+  `;
+  const params: any[] = [options?.userId || ""];
+
+  if (options?.schemaId) {
+    sql += " AND (c.schema_id = ? OR c.schema_id IS NULL)";
+    params.push(options.schemaId);
+  }
+
+  if (options?.category && options.category !== "All") {
+    sql += " AND c.category = ?";
+    params.push(options.category);
+  }
+
+  if (options?.query && options.query.trim()) {
+    const term = `%${options.query.trim().toLowerCase()}%`;
+    sql += ` AND (
+      LOWER(c.title) LIKE ? OR
+      LOWER(c.description) LIKE ? OR
+      LOWER(c.sql_query) LIKE ? OR
+      LOWER(c.involved_tables) LIKE ? OR
+      LOWER(c.tags) LIKE ?
+    )`;
+    params.push(term, term, term, term, term);
+  }
+
+  sql += " ORDER BY c.updated_at DESC";
+
+  const rows = db.prepare(sql).all(...params) as any[];
+  return rows.map((r) => ({
+    ...r,
+    tags: safeJsonParse(r.tags, []),
+    involved_tables: safeJsonParse(r.involved_tables, []),
+    involved_fields: safeJsonParse(r.involved_fields, []),
+    has_user_note: Boolean(r.has_user_note),
+  }));
+}
+
+export function getCatalogItemById(
+  id: string,
+  userId?: string
+): (CatalogItemRecord & { private_note?: string; comments: CatalogCommentRecord[] }) | null {
+  const row = db.prepare(`
+    SELECT 
+      c.id, c.schema_id, c.title, c.category, c.tags, c.description, c.sql_query,
+      c.involved_tables, c.involved_fields, c.public_notes, c.created_by,
+      c.created_at, c.updated_at,
+      u.name AS created_by_name
+    FROM catalog_items c
+    LEFT JOIN users u ON c.created_by = u.id
+    WHERE c.id = ?
+  `).get(id) as any;
+
+  if (!row) return null;
+
+  let private_note = "";
+  if (userId) {
+    const noteRow = db.prepare("SELECT private_note FROM catalog_user_notes WHERE catalog_item_id = ? AND user_id = ?").get(id, userId) as any;
+    if (noteRow) private_note = noteRow.private_note;
+  }
+
+  const commentRows = db.prepare(`
+    SELECT com.id, com.catalog_item_id, com.user_id, com.comment, com.created_at, u.name AS user_name
+    FROM catalog_comments com
+    LEFT JOIN users u ON com.user_id = u.id
+    WHERE com.catalog_item_id = ?
+    ORDER BY com.created_at ASC
+  `).all(id) as any[];
+
+  return {
+    ...row,
+    tags: safeJsonParse(row.tags, []),
+    involved_tables: safeJsonParse(row.involved_tables, []),
+    involved_fields: safeJsonParse(row.involved_fields, []),
+    private_note,
+    comments: commentRows,
+    has_user_note: Boolean(private_note.trim()),
+    comment_count: commentRows.length,
+  };
+}
+
+export function upsertCatalogItem(item: {
+  id?: string;
+  schema_id?: string | null;
+  title: string;
+  category: string;
+  tags?: string[];
+  description?: string;
+  sql_query: string;
+  involved_tables?: string[];
+  involved_fields?: string[];
+  public_notes?: string;
+  created_by?: string | null;
+}): CatalogItemRecord {
+  const id = item.id || `cat-${crypto.randomUUID().slice(0, 8)}`;
+  const tagsStr = JSON.stringify(item.tags || []);
+  const tablesStr = JSON.stringify(item.involved_tables || []);
+  const fieldsStr = JSON.stringify(item.involved_fields || []);
+  const desc = item.description || "";
+  const notes = item.public_notes || "";
+  const cat = item.category || "General";
+  const schemaId = item.schema_id || null;
+  const createdBy = item.created_by || null;
+
+  db.prepare(`
+    INSERT INTO catalog_items (
+      id, schema_id, title, category, tags, description, sql_query,
+      involved_tables, involved_fields, public_notes, created_by, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(id) DO UPDATE SET
+      schema_id = excluded.schema_id,
+      title = excluded.title,
+      category = excluded.category,
+      tags = excluded.tags,
+      description = excluded.description,
+      sql_query = excluded.sql_query,
+      involved_tables = excluded.involved_tables,
+      involved_fields = excluded.involved_fields,
+      public_notes = excluded.public_notes,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(id, schemaId, item.title, cat, tagsStr, desc, item.sql_query, tablesStr, fieldsStr, notes, createdBy);
+
+  // Auto-sync files in background so copilot has up to date recipes
+  try {
+    syncCatalogToMarkdownFiles();
+  } catch (err) {
+    console.error("Auto sync catalog error:", err);
+  }
+
+  const result = getCatalogItemById(id);
+  if (!result) throw new Error("Failed to retrieve upserted catalog item");
+  return result;
+}
+
+export function deleteCatalogItem(id: string): boolean {
+  const res = db.prepare("DELETE FROM catalog_items WHERE id = ?").run(id);
+  try {
+    syncCatalogToMarkdownFiles();
+  } catch (err) {
+    console.error("Auto sync after deletion error:", err);
+  }
+  return res.changes > 0;
+}
+
+export function getUserCatalogNote(catalogItemId: string, userId: string): string {
+  const row = db.prepare("SELECT private_note FROM catalog_user_notes WHERE catalog_item_id = ? AND user_id = ?").get(catalogItemId, userId) as any;
+  return row ? row.private_note : "";
+}
+
+export function upsertUserCatalogNote(catalogItemId: string, userId: string, note: string): string {
+  const id = `un-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO catalog_user_notes (id, catalog_item_id, user_id, private_note, updated_at)
+    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(catalog_item_id, user_id) DO UPDATE SET
+      private_note = excluded.private_note,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(id, catalogItemId, userId, note);
+  return note;
+}
+
+export function getCatalogComments(catalogItemId: string): CatalogCommentRecord[] {
+  const rows = db.prepare(`
+    SELECT com.id, com.catalog_item_id, com.user_id, com.comment, com.created_at, u.name AS user_name
+    FROM catalog_comments com
+    LEFT JOIN users u ON com.user_id = u.id
+    WHERE com.catalog_item_id = ?
+    ORDER BY com.created_at ASC
+  `).all(catalogItemId) as any[];
+  return rows;
+}
+
+export function addCatalogComment(catalogItemId: string, userId: string, comment: string): CatalogCommentRecord {
+  const id = `com-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO catalog_comments (id, catalog_item_id, user_id, comment, created_at)
+    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+  `).run(id, catalogItemId, userId, comment.trim());
+
+  const row = db.prepare(`
+    SELECT com.id, com.catalog_item_id, com.user_id, com.comment, com.created_at, u.name AS user_name
+    FROM catalog_comments com
+    LEFT JOIN users u ON com.user_id = u.id
+    WHERE com.id = ?
+  `).get(id) as any;
+
+  return row;
+}
+
+export function syncCatalogToMarkdownFiles(customDir?: string): { synced: number; files: string[] } {
+  const catalogDir = customDir || path.join(process.cwd(), "catalog");
+  if (!fs.existsSync(catalogDir)) {
+    fs.mkdirSync(catalogDir, { recursive: true });
+  }
+
+  // Ensure .github folder exists for copilot instructions
+  const githubDir = path.join(process.cwd(), ".github");
+  if (!fs.existsSync(githubDir)) {
+    fs.mkdirSync(githubDir, { recursive: true });
+  }
+
+  const items = getCatalogItems();
+  const writtenFiles: string[] = [];
+
+  for (const item of items) {
+    const filename = `${slugify(item.title) || item.id}.md`;
+    const filePath = path.join(catalogDir, filename);
+
+    const mdContent = `# ${item.title}
+
+- **ID:** \`${item.id}\`
+- **Category:** ${item.category}
+- **Tags:** ${item.tags.length > 0 ? item.tags.join(", ") : "None"}
+- **Involved Tables:** ${item.involved_tables.length > 0 ? item.involved_tables.map((t) => `\`${t}\``).join(", ") : "None"}
+- **Involved Fields:** ${item.involved_fields.length > 0 ? item.involved_fields.map((f) => `\`${f}\``).join(", ") : "None"}
+- **Last Updated:** ${item.updated_at}
+
+## Objective & Description
+${item.description || "No description provided."}
+
+## SQL Query Recipe
+\`\`\`sql
+${item.sql_query}
+\`\`\`
+
+## Public Team Notes & Guidelines
+${item.public_notes || "No notes documented yet."}
+
+---
+*Synchronized automatically from Schema Workspace Knowledge Base for Microsoft Copilot and team reference.*
+`;
+
+    fs.writeFileSync(filePath, mdContent, "utf8");
+    writtenFiles.push(filename);
+  }
+
+  // Generate catalog/README.md
+  const readmePath = path.join(catalogDir, "README.md");
+  let readmeContent = `# Schema Query Catalog & Knowledge Base
+
+This catalog serves as the central playbook and recipe library for querying schema databases (e.g. ServiceNow, EASA).
+It is automatically synchronized from the Schema Workspace UI and indexed by Microsoft Copilot Chat (\`@workspace\`).
+
+## Available Query Recipes
+
+| Recipe | Category | Involved Tables | Description |
+| :--- | :--- | :--- | :--- |
+`;
+
+  for (const item of items) {
+    const filename = `${slugify(item.title) || item.id}.md`;
+    const tables = item.involved_tables.join(", ") || "-";
+    const shortDesc = (item.description || "").replace(/\r?\n/g, " ").slice(0, 100) + "...";
+    readmeContent += `| [${item.title}](./${filename}) | \`${item.category}\` | ${tables} | ${shortDesc} |\n`;
+  }
+
+  readmeContent += `\n---\n*Updated automatically on ${new Date().toISOString()}*\n`;
+  fs.writeFileSync(readmePath, readmeContent, "utf8");
+  writtenFiles.push("README.md");
+
+  // Generate .github/copilot-instructions.md
+  const copilotInstructionsPath = path.join(githubDir, "copilot-instructions.md");
+  const copilotContent = `# Microsoft Copilot Workspace Instructions
+
+When answering user queries about database schemas, table joins, repeat status, workflow states, or reconciliation:
+
+1. **Query Catalog Recipes**: Reference the recipes in \`catalog/*.md\`. These contain verified SQL queries, schema table mappings, and operational business rules.
+2. **Schema Definitions**: Consult DBML files in \`src/schema/\` (\`EASA ERD.dbml\` and \`SNow_ERD.dbml\`) for accurate table names, column data types, foreign keys, and indexes.
+3. **Repeat Status / Incident Rules**: Reference \`catalog/how-to-query-repeat-order-incident-status.md\` for rolling time window logic and state codes.
+4. **Discrepancy & Reconciliation**: Refer to \`catalog/servicenow-shipped-vs-easa-project-reconciliation.md\` for correlation ID mappings between ServiceNow and fulfillment systems.
+5. **System Definition Dictionary**: Column flags such as PK, FK, Required, and notes should match the Schema Workspace Data Dictionary.
+`;
+
+  fs.writeFileSync(copilotInstructionsPath, copilotContent, "utf8");
+  writtenFiles.push(".github/copilot-instructions.md");
+
+  // Clean up orphaned .md files in catalog directory
+  try {
+    const existingFilesInDir = fs.readdirSync(catalogDir);
+    for (const f of existingFilesInDir) {
+      if (f.endsWith(".md") && !writtenFiles.includes(f)) {
+        try {
+          fs.unlinkSync(path.join(catalogDir, f));
+        } catch {}
+      }
+    }
+  } catch {}
+
+  return {
+    synced: items.length,
+    files: writtenFiles,
   };
 }
 

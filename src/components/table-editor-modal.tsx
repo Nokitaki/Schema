@@ -3,17 +3,7 @@
 import { useState, useEffect } from "react";
 import { Plus, X, Table2, KeyRound, Sparkles, Check, Trash2 } from "lucide-react";
 import type { TableInput, FieldInput } from "@/lib/dbml-fields";
-
-const PRESET_HEADER_COLORS = [
-  "#b9ddd1",
-  "#bdd1ee",
-  "#dccbed",
-  "#ecd6b3",
-  "#eac8c2",
-  "#c9d8b5",
-  "#f2cfc7",
-  "#cfdce8",
-];
+import { PRESET_HEADER_COLORS } from "@/lib/colors";
 
 const COMMON_PK_TYPES = [
   "integer",
@@ -55,7 +45,7 @@ export function TableEditorModal({
 }: TableEditorModalProps) {
   const [tableName, setTableName] = useState("");
   const [schemaName, setSchemaName] = useState("");
-  const [selectedColor, setSelectedColor] = useState(PRESET_HEADER_COLORS[0]);
+  const [selectedColor, setSelectedColor] = useState<string>(PRESET_HEADER_COLORS[0]);
   const [pkName, setPkName] = useState("id");
   const [pkType, setPkType] = useState("integer");
   const [pkIncrement, setPkIncrement] = useState(true);

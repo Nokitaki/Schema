@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useRef, useState, useEffect } from "react";
-import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, GripHorizontal, KeyRound, Link2, MessageSquareText, Palette, RotateCcw, Globe, Table2, X, Pin, PinOff, Plus, Pencil, Trash2, AlertTriangle, Maximize2, Minimize2 } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, GripHorizontal, KeyRound, Link2, MessageSquareText, Palette, RotateCcw, Globe, Table2, X, Pin, PinOff, Plus, Pencil, Trash2, AlertTriangle, Maximize2, Minimize2, Sparkles, Shuffle, Copy } from "lucide-react";
 import { cardinalityLabel, displayTableName, resolveCardinalityType, getFieldForeignKeys, type DiagramSchema, type SchemaRelation, type SchemaField } from "@/lib/schema";
+import { PRESET_HEADER_COLORS, getRandomHeaderColor } from "@/lib/colors";
 import { FieldEditorForm } from "./field-editor-form";
 import type { FieldInput, FieldRelationshipInput } from "@/lib/dbml-fields";
 
@@ -224,21 +225,6 @@ function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewConte
   return 340;
 }
 
-const PRESET_HEADER_COLORS = [
-  "#b9ddd1", // Sage / Mint
-  "#bdd1ee", // Soft Blue
-  "#dccbed", // Lavender / Purple
-  "#ecd6b3", // Peach / Warm Amber
-  "#eac8c2", // Coral / Rose
-  "#c9d8b5", // Olive / Light Green
-  "#f1df99", // Pale Yellow
-  "#cbd5ce", // Slate Grey
-  "#2d5a49", // Forest Green (Dark)
-  "#2b4c7e", // Navy (Dark)
-  "#5e3a7a", // Plum (Dark)
-  "#142320", // Deep Charcoal
-];
-
 interface DetailsCardProps {
   schema: DiagramSchema;
   selectedTable: string | null;
@@ -253,6 +239,7 @@ interface DetailsCardProps {
   isPersonalColor?: boolean;
   onResetTableColor?: (tableId: string) => void;
   onCommitTableColorToDbml?: (tableId: string, color: string) => void;
+  onRandomizeAllColors?: () => void;
   remarks?: Record<string, string>;
   canEditRemarks?: boolean;
   onRemarkChange?: (targetType: "table" | "field", targetName: string, text: string) => void;
@@ -292,6 +279,7 @@ export function DetailsCard(props: DetailsCardProps) {
     isPersonalColor = false,
     onResetTableColor,
     onCommitTableColorToDbml,
+    onRandomizeAllColors,
     remarks = {},
     canEditRemarks = false,
     onRemarkChange,
@@ -378,6 +366,30 @@ export function DetailsCard(props: DetailsCardProps) {
   const [reconnectTargetTable, setReconnectTargetTable] = useState<string>("");
   const [reconnectTargetField, setReconnectTargetField] = useState<string>("");
   const cardRef = useRef<HTMLElement | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const handleCopy = useCallback((text: string, key: string) => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text);
+      } else if (typeof document !== "undefined") {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+      }
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((curr) => (curr === key ? null : curr));
+      }, 1600);
+    } catch (e) {
+      console.error("Failed to copy text:", e);
+    }
+  }, []);
 
   const isAddingField = isAddingFieldProp !== undefined ? isAddingFieldProp : localIsAddingField;
   const setIsAddingField = (val: boolean) => {
@@ -844,6 +856,19 @@ export function DetailsCard(props: DetailsCardProps) {
             <div className="details-title-row">
               <span className="details-color-indicator" style={{ background: table.color }} />
               <h2>{field ? field.name : displayTableName(table)}</h2>
+              <button
+                type="button"
+                className="icon-button details-copy-btn"
+                onClick={() => handleCopy(field ? field.name : table.name, "title_copy")}
+                title={copiedKey === "title_copy" ? "Copied!" : `Copy ${field ? "field" : "table"} name (${field ? field.name : table.name})`}
+                aria-label={`Copy ${field ? "field" : "table"} name`}
+              >
+                {copiedKey === "title_copy" ? (
+                  <Check size={13} style={{ color: "var(--accent)" }} />
+                ) : (
+                  <Copy size={13} />
+                )}
+              </button>
               {field ? (
                 <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "4px" }}>
                   <button
@@ -920,11 +945,23 @@ export function DetailsCard(props: DetailsCardProps) {
                     <input
                       type="color"
                       value={table.color}
-                      onChange={(e) => onTableColorChange(table.id, e.target.value)}
+                      onChange={(e) => onTableColorChange?.(table.id, e.target.value)}
                       title="Choose custom color"
                       aria-label="Color picker input"
                     />
                     <code>{table.color.toUpperCase()}</code>
+                    {onTableColorChange && (
+                      <button
+                        type="button"
+                        className="icon-button"
+                        style={{ width: "22px", height: "22px", padding: 0 }}
+                        onClick={() => onTableColorChange(table.id, getRandomHeaderColor())}
+                        title="Pick a random color for this table"
+                        aria-label="Pick a random color for this table"
+                      >
+                        <Sparkles size={12} />
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="preset-colors-grid">
@@ -933,7 +970,7 @@ export function DetailsCard(props: DetailsCardProps) {
                       key={preset}
                       className={`preset-color-swatch ${table.color.toLowerCase() === preset.toLowerCase() ? "is-selected" : ""}`}
                       style={{ background: preset }}
-                      onClick={() => onTableColorChange(table.id, preset)}
+                      onClick={() => onTableColorChange?.(table.id, preset)}
                       title={preset}
                       aria-label={`Select color ${preset}`}
                     >
@@ -943,7 +980,7 @@ export function DetailsCard(props: DetailsCardProps) {
                     </button>
                   ))}
                 </div>
-                {isPersonalColor && (
+                {(onRandomizeAllColors || isPersonalColor) && (
                   <div
                     style={{
                       display: "flex",
@@ -952,10 +989,34 @@ export function DetailsCard(props: DetailsCardProps) {
                       marginTop: "10px",
                       paddingTop: "8px",
                       borderTop: "1px solid var(--border)",
-                      gap: "8px",
+                      gap: "6px",
+                      flexWrap: "wrap",
                     }}
                   >
-                    {onResetTableColor && (
+                    {onRandomizeAllColors && (
+                      <button
+                        type="button"
+                        onClick={onRandomizeAllColors}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          padding: "4px 8px",
+                          fontSize: "11px",
+                          cursor: "pointer",
+                          background: "var(--surface)",
+                          border: "1px solid var(--border)",
+                          borderRadius: "4px",
+                          color: "var(--text)",
+                          fontWeight: 500,
+                        }}
+                        title="Randomize header colors for all tables in this schema"
+                      >
+                        <Shuffle size={11} />
+                        <span>Randomize all</span>
+                      </button>
+                    )}
+                    {isPersonalColor && onResetTableColor && (
                       <button
                         type="button"
                         onClick={() => onResetTableColor(table.id)}
@@ -975,10 +1036,10 @@ export function DetailsCard(props: DetailsCardProps) {
                         title="Revert back to schema's canonical DBML color"
                       >
                         <RotateCcw size={11} />
-                        <span>Reset to default</span>
+                        <span>Reset</span>
                       </button>
                     )}
-                    {onCommitTableColorToDbml && (
+                    {isPersonalColor && onCommitTableColorToDbml && (
                       <button
                         type="button"
                         onClick={() => onCommitTableColorToDbml(table.id, table.color)}
@@ -998,7 +1059,7 @@ export function DetailsCard(props: DetailsCardProps) {
                         title="Set as shared default header color in DBML for all users"
                       >
                         <Globe size={11} />
-                        <span>Set as DBML default</span>
+                        <span>Set DBML default</span>
                       </button>
                     )}
                   </div>
@@ -1062,7 +1123,37 @@ export function DetailsCard(props: DetailsCardProps) {
                   {field ? (
                     <>
                       <code>{field.type}</code>
-                      <span>in <strong>{table.name}</strong></span>
+                      <span>
+                        in <strong>{table.name}</strong>
+                        <button
+                          type="button"
+                          className="icon-button inline-copy-btn"
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            verticalAlign: "middle",
+                            marginLeft: "5px",
+                            width: "18px",
+                            height: "18px",
+                            padding: 0,
+                            borderRadius: "3px",
+                            border: "none",
+                            background: "transparent",
+                            cursor: "pointer",
+                            color: "var(--muted)",
+                          }}
+                          onClick={() => handleCopy(table.name, "field_parent_table_copy")}
+                          title={copiedKey === "field_parent_table_copy" ? "Copied table name!" : `Copy table name "${table.name}"`}
+                          aria-label={`Copy table name ${table.name}`}
+                        >
+                          {copiedKey === "field_parent_table_copy" ? (
+                            <Check size={11} style={{ color: "var(--accent)" }} />
+                          ) : (
+                            <Copy size={11} />
+                          )}
+                        </button>
+                      </span>
                     </>
                   ) : (
                     <>
@@ -1243,9 +1334,22 @@ export function DetailsCard(props: DetailsCardProps) {
                                 <span className="field-type-pill">{f.type}</span>
                               </div>
                             <div
-                              className="table-field-actions"
+                              className={`table-field-actions ${copiedKey === `list_field_${f.name}` ? "has-copied" : ""}`}
                               onClick={(e) => e.stopPropagation()}
                             >
+                              <button
+                                type="button"
+                                className={`table-field-action-btn copy-btn ${copiedKey === `list_field_${f.name}` ? "is-copied" : ""}`}
+                                onClick={() => handleCopy(f.name, `list_field_${f.name}`)}
+                                title={copiedKey === `list_field_${f.name}` ? "Copied!" : `Copy field name "${f.name}"`}
+                                aria-label={`Copy field name ${f.name}`}
+                              >
+                                {copiedKey === `list_field_${f.name}` ? (
+                                  <Check size={11} style={{ color: "var(--accent)" }} />
+                                ) : (
+                                  <Copy size={11} />
+                                )}
+                              </button>
                               {onUpdateField && (
                                 <button
                                   type="button"
