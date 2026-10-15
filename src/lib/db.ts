@@ -4,9 +4,26 @@ import path from "path";
 import crypto from "crypto";
 
 // Initialize the database connection
-const dbPath = path.join(process.cwd(), ".data", "schema.db");
-const db = new DatabaseSync(dbPath);
-db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+const dataDir = path.join(process.cwd(), ".data");
+if (!fs.existsSync(dataDir)) {
+  fs.mkdirSync(dataDir, { recursive: true });
+}
+
+const dbPath = path.join(dataDir, "schema.db");
+
+// Global singleton to prevent Next.js dev server reloads and parallel route evaluations
+// from opening conflicting SQLite connections on Windows.
+const globalForDb = globalThis as unknown as {
+  db: DatabaseSync | undefined;
+  dbInitialized: boolean | undefined;
+};
+
+const db: DatabaseSync = globalForDb.db ?? new DatabaseSync(dbPath);
+
+if (!globalForDb.db) {
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  globalForDb.db = db;
+}
 
 export function initDb() {
   // Create tables if they don't exist
@@ -391,8 +408,11 @@ ORDER BY m.id_value, m.start ASC;`,
   }
 }
 
-// Automatically initialize schema and seed data on module import
-initDb();
+// Automatically initialize schema and seed data once on startup
+if (!globalForDb.dbInitialized) {
+  initDb();
+  globalForDb.dbInitialized = true;
+}
 
 export interface SchemaVersionRecord {
   id: string;
