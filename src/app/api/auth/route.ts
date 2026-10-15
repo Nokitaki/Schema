@@ -53,13 +53,15 @@ export async function POST(req: Request) {
       );
     }
 
-    // Rate limit check
-    const rateCheck = checkRateLimit(username.trim().toLowerCase());
-    if (!rateCheck.allowed) {
-      return NextResponse.json(
-        { error: `Too many login attempts. Try again in ${rateCheck.retryAfterSeconds} seconds.` },
-        { status: 429 }
-      );
+    // Rate limit check (enforced in production to guard against brute-force)
+    if (process.env.NODE_ENV === "production") {
+      const rateCheck = checkRateLimit(username.trim().toLowerCase());
+      if (!rateCheck.allowed) {
+        return NextResponse.json(
+          { error: `Too many login attempts. Try again in ${rateCheck.retryAfterSeconds} seconds.` },
+          { status: 429 }
+        );
+      }
     }
 
     const found = findUserByUsernameOrEmail(username);

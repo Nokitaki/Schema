@@ -16,6 +16,7 @@ import { TableEditorModal } from "./table-editor-modal";
 import { VersionHistoryDialog } from "./version-history-dialog";
 import { AuthModal } from "./auth-modal";
 import { ChangePasswordModal } from "./change-password-modal";
+import { AccountSettingsModal } from "./account-settings-modal";
 import { AdminUsersModal } from "./admin-users-modal";
 import { DataDictionary } from "./data-dictionary";
 import { CatalogView } from "./catalog-view";
@@ -38,6 +39,8 @@ export function Workspace() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showAccountSettingsModal, setShowAccountSettingsModal] = useState(false);
+  const [accountSettingsTab, setAccountSettingsTab] = useState<"profile" | "security">("profile");
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [showAdminUsersModal, setShowAdminUsersModal] = useState(false);
   const [authModalPrompt, setAuthModalPrompt] = useState<string | undefined>(undefined);
@@ -1796,7 +1799,18 @@ export function Workspace() {
       }}
       onLogout={handleLogout}
       onOpenSettings={() => settingsDialog.current?.showModal()}
-      onOpenChangePassword={() => setShowChangePasswordModal(true)}
+      onOpenAccountSettings={(tab) => {
+        setAccountSettingsTab(tab || "profile");
+        setShowAccountSettingsModal(true);
+      }}
+      onOpenChangePassword={() => {
+        setAccountSettingsTab("security");
+        setShowAccountSettingsModal(true);
+      }}
+      onOpenEditUsername={() => {
+        setAccountSettingsTab("profile");
+        setShowAccountSettingsModal(true);
+      }}
       onOpenAdminUsers={() => setShowAdminUsersModal(true)}
     />
 
@@ -1833,7 +1847,7 @@ export function Workspace() {
           Authentication Required
         </h2>
         <p style={{ maxWidth: "420px", fontSize: "13px", color: "var(--muted)", margin: "0 0 20px 0", lineHeight: 1.5 }}>
-          Sign in or create an account to access the schema database, source of truth models, and collaborative diagrams.
+          Sign in to access the schema database, source of truth models, and collaborative diagrams.
         </p>
         <button
           type="button"
@@ -1841,7 +1855,7 @@ export function Workspace() {
           onClick={() => setShowAuthModal(true)}
           style={{ padding: "10px 22px", fontSize: "13px", fontWeight: 600 }}
         >
-          Sign In or Register
+          Sign In
         </button>
       </div>
     ) : viewMode === "dashboard" ? (
@@ -2170,6 +2184,22 @@ export function Workspace() {
       initialPrompt={authModalPrompt}
       forceAuth={!currentUser}
     />
+    <AccountSettingsModal
+      isOpen={showAccountSettingsModal}
+      onClose={() => setShowAccountSettingsModal(false)}
+      currentUser={currentUser}
+      initialTab={accountSettingsTab}
+      onUserUpdated={(updatedUser) => {
+        setCurrentUser(updatedUser);
+        fetchSchemas();
+        setStatus(`Profile updated: ${updatedUser.name} (@${updatedUser.username})`);
+        try {
+          const channel = new BroadcastChannel("schema_user_channel");
+          channel.postMessage({ type: "USER_CHANGED", user: updatedUser });
+          channel.close();
+        } catch {}
+      }}
+    />
     <ChangePasswordModal
       isOpen={showChangePasswordModal}
       onClose={() => setShowChangePasswordModal(false)}
@@ -2178,6 +2208,7 @@ export function Workspace() {
       isOpen={showAdminUsersModal}
       onClose={() => setShowAdminUsersModal(false)}
       currentUserId={currentUser?.id}
+      currentUser={currentUser}
     />
   </div>;
 }

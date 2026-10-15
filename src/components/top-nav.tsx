@@ -18,6 +18,7 @@ import {
   ShieldAlert,
   BookOpen,
   Database,
+  AtSign,
 } from "lucide-react";
 
 interface User {
@@ -56,6 +57,8 @@ export function TopNav({
   onOpenSettings,
   onOpenChangePassword,
   onOpenAdminUsers,
+  onOpenEditUsername,
+  onOpenAccountSettings,
 }: {
   currentDocumentName: string;
   onSchemaSelect: (id: string) => void;
@@ -76,17 +79,16 @@ export function TopNav({
   onOpenSettings?: () => void;
   onOpenChangePassword?: () => void;
   onOpenAdminUsers?: () => void;
+  onOpenEditUsername?: () => void;
+  onOpenAccountSettings?: (tab?: "profile" | "security") => void;
 }) {
-  const [currentUser, setCurrentUser] = useState<User | null>(propUser || null);
+  const [localUser, setLocalUser] = useState<User | null>(null);
+  const currentUser = propUser !== undefined && propUser !== null ? propUser : localUser;
   const [users, setUsers] = useState<User[]>([]);
   const [schemas, setSchemas] = useState<SchemaData[]>([]);
   const [openPrsCount, setOpenPrsCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setCurrentUser(propUser || null);
-  }, [propUser]);
 
   // Close user dropdown when clicking outside
   useEffect(() => {
@@ -110,7 +112,7 @@ export function TopNav({
         const authRes = await fetch("/api/auth");
         const authData = await authRes.json();
         if (authData.user) {
-          setCurrentUser(authData.user);
+          setLocalUser(authData.user);
           onUserChange?.(authData.user);
 
           try {
@@ -133,7 +135,7 @@ export function TopNav({
             }
           } catch {}
         } else {
-          setCurrentUser(null);
+          setLocalUser(null);
           onUserChange?.(null);
           setUsers([]);
           setSchemas([]);
@@ -150,7 +152,7 @@ export function TopNav({
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {}
 
-    setCurrentUser(null);
+    setLocalUser(null);
     onUserChange?.(null);
     onLogout?.();
 
@@ -185,128 +187,303 @@ export function TopNav({
         <span className="beta-badge" style={{ fontSize: '9px', padding: '2px 4px', background: 'var(--accent-subtle)', borderRadius: '4px', color: 'var(--accent-strong)' }}>LOCAL</span>
       </button>
 
-      <div className="header-breadcrumb" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
-        <button
-          type="button"
-          onClick={onHomeClick}
-          style={{
-            background: viewMode === "dashboard" ? "var(--surface-subtle)" : "transparent",
-            border: viewMode === "dashboard" ? "1px solid var(--border)" : "1px solid transparent",
-            borderRadius: "6px",
-            padding: "4px 8px",
-            color: viewMode === "dashboard" ? "var(--text)" : "var(--muted)",
-            cursor: "pointer",
-            fontWeight: viewMode === "dashboard" ? 600 : 500,
-            fontSize: "12px",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "5px",
-          }}
-        >
-          Dashboard
-        </button>
+      <div className="header-breadcrumb" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'var(--muted)', minWidth: 0 }}>
+        {viewMode === "dashboard" ? (
+          <strong style={{ color: 'var(--text)', fontWeight: 600, fontSize: '13px' }}>Dashboard</strong>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={onHomeClick}
+              className="breadcrumb-link"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: '2px 6px',
+                borderRadius: '4px',
+                cursor: 'pointer',
+                color: 'var(--muted)',
+                fontSize: '13px',
+                fontWeight: 500,
+                display: 'inline-flex',
+                alignItems: 'center',
+                transition: 'color 120ms ease, background 120ms ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.color = 'var(--text)';
+                e.currentTarget.style.background = 'var(--surface-subtle)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.color = 'var(--muted)';
+                e.currentTarget.style.background = 'none';
+              }}
+              title="Back to Dashboard"
+            >
+              Dashboard
+            </button>
 
-        {onDiagramClick && (
-          <button
-            type="button"
-            onClick={onDiagramClick}
-            style={{
-              background: viewMode === "diagram" ? "var(--surface-subtle)" : "transparent",
-              border: viewMode === "diagram" ? "1px solid var(--border)" : "1px solid transparent",
-              borderRadius: "6px",
-              padding: "4px 8px",
-              color: viewMode === "diagram" ? "var(--text)" : "var(--muted)",
-              cursor: "pointer",
-              fontWeight: viewMode === "diagram" ? 600 : 500,
-              fontSize: "12px",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "5px",
-            }}
-          >
-            Diagram
-            {currentDocumentName && (
-              <span style={{ opacity: 0.7, maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                ({currentDocumentName})
-              </span>
-            )}
-          </button>
-        )}
+            <ChevronRight size={13} style={{ color: 'var(--muted)', opacity: 0.5, flexShrink: 0 }} />
 
-        {onDictionaryClick && (
-          <button
-            type="button"
-            onClick={onDictionaryClick}
-            style={{
-              background: viewMode === "dictionary" ? "var(--surface-subtle)" : "transparent",
-              border: viewMode === "dictionary" ? "1px solid var(--border)" : "1px solid transparent",
-              borderRadius: "6px",
-              padding: "4px 8px",
-              color: viewMode === "dictionary" ? "var(--text)" : "var(--muted)",
-              cursor: "pointer",
-              fontWeight: viewMode === "dictionary" ? 600 : 500,
-              fontSize: "12px",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "5px",
-            }}
-          >
-            <Database size={13} color={viewMode === "dictionary" ? "var(--accent)" : "currentColor"} />
-            Dictionary
-          </button>
-        )}
-
-        {onCatalogClick && (
-          <button
-            type="button"
-            onClick={onCatalogClick}
-            style={{
-              background: viewMode === "catalog" ? "var(--surface-subtle)" : "transparent",
-              border: viewMode === "catalog" ? "1px solid var(--border)" : "1px solid transparent",
-              borderRadius: "6px",
-              padding: "4px 8px",
-              color: viewMode === "catalog" ? "var(--text)" : "var(--muted)",
-              cursor: "pointer",
-              fontWeight: viewMode === "catalog" ? 600 : 500,
-              fontSize: "12px",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "5px",
-            }}
-          >
-            <BookOpen size={13} color={viewMode === "catalog" ? "var(--accent)" : "currentColor"} />
-            Catalog
-          </button>
-        )}
-
-        {viewMode === "diagram" && onOpenHistory && (
-          <button
-            type="button"
-            className={`breadcrumb-cloud-pill ${isSavingVersion ? "saving" : "saved"}`}
-            onClick={onOpenHistory}
-            title="Click to view Version History & backups"
-            style={{ marginLeft: 4 }}
-          >
-            {isSavingVersion ? (
+            {viewMode === "diagram" && (
               <>
-                <LoaderCircle size={12} className="spin text-accent" />
-                <span>Saving…</span>
-              </>
-            ) : (
-              <>
-                <CloudCheck size={13} className="cloud-saved-icon" />
-                <span>
-                  {latestVersion
-                    ? `Saved · v${latestVersion.number}${latestVersion.name ? ` (${latestVersion.name})` : ""}`
-                    : "Saved to Cloud"}
-                </span>
+                <strong
+                  style={{
+                    color: 'var(--text)',
+                    fontWeight: 600,
+                    fontSize: '13px',
+                    maxWidth: '260px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={currentDocumentName}
+                >
+                  {currentDocumentName}
+                </strong>
+
+                {onOpenHistory && (
+                  <button
+                    type="button"
+                    className={`breadcrumb-cloud-pill ${isSavingVersion ? "saving" : "saved"}`}
+                    onClick={onOpenHistory}
+                    title="Click to view Version History & backups"
+                  >
+                    {isSavingVersion ? (
+                      <>
+                        <LoaderCircle size={12} className="spin text-accent" />
+                        <span>Saving…</span>
+                      </>
+                    ) : (
+                      <>
+                        <CloudCheck size={13} className="cloud-saved-icon" />
+                        <span>
+                          {latestVersion
+                            ? `Saved · v${latestVersion.number}${latestVersion.name ? ` (${latestVersion.name})` : ""}`
+                            : "Saved to Cloud"}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                )}
               </>
             )}
-          </button>
+
+            {viewMode === "dictionary" && (
+              <>
+                {onDiagramClick && currentDocumentName ? (
+                  <button
+                    type="button"
+                    onClick={onDiagramClick}
+                    className="breadcrumb-link"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: '2px 6px',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                      color: 'var(--muted)',
+                      fontSize: '13px',
+                      fontWeight: 500,
+                      maxWidth: '220px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      transition: 'color 120ms ease, background 120ms ease',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.color = 'var(--text)';
+                      e.currentTarget.style.background = 'var(--surface-subtle)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.color = 'var(--muted)';
+                      e.currentTarget.style.background = 'none';
+                    }}
+                    title={`Back to ${currentDocumentName} Diagram`}
+                  >
+                    {currentDocumentName}
+                  </button>
+                ) : currentDocumentName ? (
+                  <span
+                    style={{
+                      color: 'var(--muted)',
+                      fontSize: '13px',
+                      maxWidth: '220px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {currentDocumentName}
+                  </span>
+                ) : null}
+
+                <ChevronRight size={13} style={{ color: 'var(--muted)', opacity: 0.5, flexShrink: 0 }} />
+
+                <strong
+                  style={{
+                    color: 'var(--text)',
+                    fontWeight: 600,
+                    fontSize: '13px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                  }}
+                >
+                  <Database size={13} color="var(--accent)" />
+                  Data Dictionary
+                </strong>
+              </>
+            )}
+
+            {viewMode === "catalog" && (
+              <>
+                {currentDocumentName && onDiagramClick && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onDiagramClick}
+                      className="breadcrumb-link"
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        cursor: 'pointer',
+                        color: 'var(--muted)',
+                        fontSize: '13px',
+                        fontWeight: 500,
+                        maxWidth: '220px',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        transition: 'color 120ms ease, background 120ms ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.color = 'var(--text)';
+                        e.currentTarget.style.background = 'var(--surface-subtle)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.color = 'var(--muted)';
+                        e.currentTarget.style.background = 'none';
+                      }}
+                      title={`Back to ${currentDocumentName} Diagram`}
+                    >
+                      {currentDocumentName}
+                    </button>
+                    <ChevronRight size={13} style={{ color: 'var(--muted)', opacity: 0.5, flexShrink: 0 }} />
+                  </>
+                )}
+
+                <strong
+                  style={{
+                    color: 'var(--text)',
+                    fontWeight: 600,
+                    fontSize: '13px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                  }}
+                >
+                  <BookOpen size={13} color="var(--accent)" />
+                  Catalog
+                </strong>
+              </>
+            )}
+          </>
         )}
       </div>
 
       <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        {/* View Switcher when inspecting a schema */}
+        {viewMode !== "dashboard" && (
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              background: 'var(--surface-subtle)',
+              border: '1px solid var(--border)',
+              borderRadius: '7px',
+              padding: '2px',
+              gap: '2px',
+            }}
+          >
+            {onDiagramClick && (
+              <button
+                type="button"
+                onClick={onDiagramClick}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '3px 8px',
+                  borderRadius: '5px',
+                  border: 'none',
+                  fontSize: '12px',
+                  fontWeight: viewMode === 'diagram' ? 600 : 500,
+                  color: viewMode === 'diagram' ? 'var(--text)' : 'var(--muted)',
+                  background: viewMode === 'diagram' ? 'var(--surface)' : 'transparent',
+                  boxShadow: viewMode === 'diagram' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  cursor: 'pointer',
+                  transition: 'all 120ms ease',
+                }}
+              >
+                Diagram
+              </button>
+            )}
+            {onDictionaryClick && (
+              <button
+                type="button"
+                onClick={onDictionaryClick}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '3px 8px',
+                  borderRadius: '5px',
+                  border: 'none',
+                  fontSize: '12px',
+                  fontWeight: viewMode === 'dictionary' ? 600 : 500,
+                  color: viewMode === 'dictionary' ? 'var(--text)' : 'var(--muted)',
+                  background: viewMode === 'dictionary' ? 'var(--surface)' : 'transparent',
+                  boxShadow: viewMode === 'dictionary' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  cursor: 'pointer',
+                  transition: 'all 120ms ease',
+                }}
+              >
+                <Database size={13} color={viewMode === "dictionary" ? "var(--accent)" : "currentColor"} />
+                Dictionary
+              </button>
+            )}
+            {onCatalogClick && (
+              <button
+                type="button"
+                onClick={onCatalogClick}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '3px 8px',
+                  borderRadius: '5px',
+                  border: 'none',
+                  fontSize: '12px',
+                  fontWeight: viewMode === 'catalog' ? 600 : 500,
+                  color: viewMode === 'catalog' ? 'var(--text)' : 'var(--muted)',
+                  background: viewMode === 'catalog' ? 'var(--surface)' : 'transparent',
+                  boxShadow: viewMode === 'catalog' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  cursor: 'pointer',
+                  transition: 'all 120ms ease',
+                }}
+              >
+                <BookOpen size={13} color={viewMode === "catalog" ? "var(--accent)" : "currentColor"} />
+                Catalog
+              </button>
+            )}
+          </div>
+        )}
         {onPullRequestsClick && (
           <button
             onClick={onPullRequestsClick}
@@ -416,12 +593,10 @@ export function TopNav({
                 {/* Profile Header */}
                 <div style={{ padding: "10px 10px 8px", borderBottom: "1px solid var(--border)", marginBottom: "4px" }}>
                   <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--text)" }}>{currentUser.name}</div>
-                  <div style={{ fontSize: "11px", color: "var(--muted)" }}>@{currentUser.username}</div>
-                  {currentUser.email && (
-                    <div style={{ fontSize: "11px", color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {currentUser.email}
-                    </div>
-                  )}
+                  <div style={{ fontSize: "11px", color: "var(--muted)", fontWeight: 500, marginTop: "2px" }}>
+                    @{currentUser.username}
+                  </div>
+                  {/* Email is deliberately hidden as per workspace preference */}
                   {currentUser.auth_provider === "microsoft" && (
                     <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", marginTop: "6px", fontSize: "10px", color: "#2563eb", background: "#eff6ff", padding: "1px 6px", borderRadius: "4px" }}>
                       <Sparkles size={11} /> Microsoft SSO
@@ -429,11 +604,14 @@ export function TopNav({
                   )}
                 </div>
 
-                {/* Change Password (for local accounts) */}
-                {onOpenChangePassword && currentUser.auth_provider !== "microsoft" && (
+                {/* Unified Account Settings */}
+                {onOpenAccountSettings ? (
                   <button
                     type="button"
-                    onClick={() => { setMenuOpen(false); onOpenChangePassword(); }}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenAccountSettings("profile");
+                    }}
                     style={{
                       display: "flex",
                       alignItems: "center",
@@ -452,9 +630,66 @@ export function TopNav({
                     onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-subtle)")}
                     onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                   >
-                    <KeyRound size={14} color="var(--muted)" />
-                    <span>Change My Password</span>
+                    <UserIcon size={14} color="var(--muted)" />
+                    <span>Account Settings</span>
                   </button>
+                ) : (
+                  <>
+                    {/* Fallback to separate items if onOpenAccountSettings not passed */}
+                    {onOpenEditUsername && (
+                      <button
+                        type="button"
+                        onClick={() => { setMenuOpen(false); onOpenEditUsername(); }}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          width: "100%",
+                          padding: "8px 10px",
+                          border: "none",
+                          background: "transparent",
+                          borderRadius: "6px",
+                          fontSize: "12px",
+                          color: "var(--text)",
+                          textAlign: "left",
+                          cursor: "pointer",
+                          transition: "background 120ms ease",
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-subtle)")}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                      >
+                        <AtSign size={14} color="var(--muted)" />
+                        <span>Edit Username</span>
+                      </button>
+                    )}
+
+                    {onOpenChangePassword && currentUser.auth_provider !== "microsoft" && (
+                      <button
+                        type="button"
+                        onClick={() => { setMenuOpen(false); onOpenChangePassword(); }}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          width: "100%",
+                          padding: "8px 10px",
+                          border: "none",
+                          background: "transparent",
+                          borderRadius: "6px",
+                          fontSize: "12px",
+                          color: "var(--text)",
+                          textAlign: "left",
+                          cursor: "pointer",
+                          transition: "background 120ms ease",
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-subtle)")}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                      >
+                        <KeyRound size={14} color="var(--muted)" />
+                        <span>Change My Password</span>
+                      </button>
+                    )}
+                  </>
                 )}
 
                 {/* Admin: Reset Member Passwords */}

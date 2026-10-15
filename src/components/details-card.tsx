@@ -55,20 +55,59 @@ interface ActiveViewContext {
   isFieldEditor?: boolean;
   isRelationDetails?: boolean;
   isFieldDetails?: boolean;
+  tableName?: string;
+}
+
+function measureTextUnconstrained(text: string, referenceEl?: HTMLElement | null): number {
+  if (!text) return 0;
+
+  // 1. Precise Canvas 2D measurement (sub-pixel accurate, unconstrained by parent overflow/flexbox)
+  if (typeof document !== "undefined") {
+    try {
+      const canvas =
+        (measureTextUnconstrained as any)._canvas ||
+        ((measureTextUnconstrained as any)._canvas = document.createElement("canvas"));
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        let font = "600 15px var(--font-mono), monospace";
+        if (referenceEl) {
+          const style = window.getComputedStyle(referenceEl);
+          const weight = style.fontWeight || "600";
+          const size = style.fontSize || "15px";
+          const family = style.fontFamily || "monospace";
+          font = `${weight} ${size} ${family}`;
+        }
+        ctx.font = font;
+        const metrics = ctx.measureText(text);
+        if (metrics && metrics.width > 0) {
+          return Math.ceil(metrics.width);
+        }
+      }
+    } catch {}
+  }
+
+  // 2. Offscreen / unconstrained measurement fallback via DOM scrollWidth if unclipped
+  if (referenceEl && typeof document !== "undefined") {
+    try {
+      if (referenceEl.scrollWidth && referenceEl.scrollWidth > referenceEl.clientWidth) {
+        return Math.ceil(referenceEl.scrollWidth);
+      }
+      const range = document.createRange();
+      range.selectNodeContents(referenceEl);
+      const rect = range.getBoundingClientRect();
+      if (rect.width > 0) {
+        return Math.ceil(rect.width);
+      }
+    } catch {}
+  }
+
+  // 3. Fallback: 15px monospace character width multiplier (approx 9.6px per char)
+  return Math.ceil(text.length * 9.6);
 }
 
 function getIntrinsicTextWidth(el: HTMLElement | null): number {
   if (!el) return 0;
-  try {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const rect = range.getBoundingClientRect();
-    if (rect.width > 0) {
-      return Math.ceil(rect.width);
-    }
-  } catch {}
-  const text = el.textContent || "";
-  return Math.ceil(text.length * 8.5);
+  return measureTextUnconstrained(el.textContent || "", el);
 }
 
 function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewContext): number {
@@ -86,22 +125,50 @@ function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewConte
   );
 
   if (isTableDetails) {
-    // 1A. Check [Table Name on Table Details] first (Intrinsic text measurement):
+    // -------------------------------------------------------------
+    // 1A. HIERARCHY RANK 1 (TOP): Table Name on Table Details
+    // Must guarantee that the full unclipped table name NEVER results in an ellipsis.
+    // Accounts for:
+    // - Unconstrained table name text width
+    // - Table header color indicator dot
+    // - The newly added copy button (.details-copy-btn) + gap
+    // - Right-aligned title actions (pin, color palette, add field)
+    // - Card body padding (16px left + 16px right = 32px)
+    // - Card borders (2px)
+    // - Gaps between all items (28px)
+    // - Safety breathing buffer (24px) to prevent any ellipsis threshold
+    // -------------------------------------------------------------
     const titleRow = card.querySelector(".details-title-row") as HTMLElement | null;
     let tableNameWidth = 0;
-    if (titleRow) {
-      const titleH2 = titleRow.querySelector("h2") as HTMLElement | null;
-      const indicator = titleRow.querySelector(".details-color-indicator") as HTMLElement | null;
-      const actions = titleRow.querySelector("div[style*='margin-left: auto'], .details-title-actions") as HTMLElement | null;
 
-      const textWidth = getIntrinsicTextWidth(titleH2);
-      const indicatorWidth = indicator ? indicator.offsetWidth : 10;
-      const actionsWidth = actions ? actions.offsetWidth : 56;
-      // Indicator + Gaps (16px) + Actions + Card body padding (32px) + Card border (2px) + Right breathing margin (16px) = 66px
-      tableNameWidth = textWidth + indicatorWidth + actionsWidth + 66;
+    const rawTableName = activeView?.tableName || titleRow?.querySelector("h2")?.textContent || "";
+    if (rawTableName || titleRow) {
+      const titleH2 = titleRow?.querySelector("h2") as HTMLElement | null;
+      const indicator = titleRow?.querySelector(".details-color-indicator") as HTMLElement | null;
+      const copyBtn = titleRow?.querySelector(".details-copy-btn") as HTMLElement | null;
+      const actions = titleRow?.querySelector("div[style*='margin-left: auto'], .details-title-actions") as HTMLElement | null;
+
+      const textWidth = measureTextUnconstrained(rawTableName, titleH2);
+      const indicatorWidth = indicator ? Math.max(indicator.offsetWidth, 10) : 10;
+      // Copy button: 24px button width (was previously missing, causing table name to truncate)
+      const copyBtnWidth = copyBtn ? Math.max(copyBtn.offsetWidth, 24) : 24;
+      // Actions container: pin (24) + palette (26) + gaps (4) = ~54-60px
+      const actionsWidth = actions ? Math.max(actions.offsetWidth, 60) : 60;
+
+      // Card body padding: 32px (16px left + 16px right)
+      // Card border: 2px
+      // Gaps:
+      // indicator -> h2: 8px
+      // h2 -> copyBtn: 8px
+      // copyBtn -> actions (margin-left: auto): minimum 14px
+      // Safety breathing margin so text never touches or hits ellipsis threshold: 24px
+      const fixedHorizontalSpans = 32 + 2 + 8 + 8 + 14 + 24; // 88px
+      tableNameWidth = textWidth + indicatorWidth + copyBtnWidth + actionsWidth + fixedHorizontalSpans;
     }
 
-    // 1B. SECOND HIERARCHY: Check Table Fields List (Intrinsic unconstrained row measurements):
+    // -------------------------------------------------------------
+    // 1B. SECOND HIERARCHY: Check Table Fields List (Intrinsic unconstrained row measurements)
+    // -------------------------------------------------------------
     const fieldRows = card.querySelectorAll(".table-field-row");
     let maxFieldRowWidth = 0;
     fieldRows.forEach((row) => {
@@ -110,13 +177,14 @@ function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewConte
       const reqEl = row.querySelector(".field-req-dot") as HTMLElement | null;
       const actions = row.querySelector(".table-field-actions") as HTMLElement | null;
 
-      const nameWidth = getIntrinsicTextWidth(codeEl);
-      const pillWidth = pillEl ? getIntrinsicTextWidth(pillEl) + 12 : 0;
+      const nameWidth = measureTextUnconstrained(codeEl?.textContent || "", codeEl);
+      const pillWidth = pillEl ? measureTextUnconstrained(pillEl.textContent || "", pillEl) + 12 : 0;
       const reqWidth = reqEl ? 8 : 0;
-      const actionsWidth = actions ? actions.offsetWidth : 44;
+      // .table-field-actions contains: copy-btn (22px) + pencil (22px) + trash2 (22px) + gaps
+      const actionsWidth = actions ? Math.max(actions.offsetWidth, 72) : 72;
 
-      // icon (16) + name + req + pill + actions + inner gaps (22) + row padding (16) + card padding (34) + buffer (14) = 102px
-      const rowContentW = nameWidth + reqWidth + pillWidth + actionsWidth + 102;
+      // icon (16) + name + req + pill + actions + inner gaps (24) + row padding (16) + card padding (34) + buffer (18) = 110px
+      const rowContentW = nameWidth + reqWidth + pillWidth + actionsWidth + 110;
       if (rowContentW > maxFieldRowWidth) maxFieldRowWidth = rowContentW;
     });
 
@@ -211,10 +279,19 @@ function measureOptimalCardWidth(card: HTMLElement, activeView?: ActiveViewConte
   if (isFieldDetails) {
     const titleRow = card.querySelector(".details-title-row") as HTMLElement | null;
     let fieldTitleWidth = 0;
-    if (titleRow) {
-      const h2 = titleRow.querySelector("h2") as HTMLElement | null;
-      const actions = titleRow.querySelector("div[style*='margin-left: auto']") as HTMLElement | null;
-      fieldTitleWidth = getIntrinsicTextWidth(h2) + (actions ? actions.offsetWidth : 52) + 64;
+    const rawFieldName = activeView?.tableName || titleRow?.querySelector("h2")?.textContent || "";
+    if (titleRow || rawFieldName) {
+      const h2 = titleRow?.querySelector("h2") as HTMLElement | null;
+      const indicator = titleRow?.querySelector(".details-color-indicator") as HTMLElement | null;
+      const copyBtn = titleRow?.querySelector(".details-copy-btn") as HTMLElement | null;
+      const actions = titleRow?.querySelector("div[style*='margin-left: auto']") as HTMLElement | null;
+
+      const textWidth = measureTextUnconstrained(rawFieldName, h2);
+      const indicatorWidth = indicator ? Math.max(indicator.offsetWidth, 10) : 10;
+      const copyBtnWidth = copyBtn ? Math.max(copyBtn.offsetWidth, 24) : 24;
+      const actionsWidth = actions ? Math.max(actions.offsetWidth, 56) : 56;
+      const fixedHorizontalSpans = 32 + 2 + 8 + 8 + 14 + 24; // 88px
+      fieldTitleWidth = textWidth + indicatorWidth + copyBtnWidth + actionsWidth + fixedHorizontalSpans;
     }
     return Math.max(MIN_CARD_WIDTH, Math.min(maxWidth, Math.round(Math.max(fieldTitleWidth, 340))));
   }
@@ -494,6 +571,7 @@ export function DetailsCard(props: DetailsCardProps) {
                 isFieldEditor,
                 isRelationDetails,
                 isFieldDetails,
+                tableName: field ? field.name : (table ? displayTableName(table) : undefined),
               });
               setDynamicExpandedWidth(optimal);
             }
@@ -502,7 +580,7 @@ export function DetailsCard(props: DetailsCardProps) {
       }
       return next;
     });
-  }, [isTableDetails, isFieldEditor, isRelationDetails, isFieldDetails]);
+  }, [isTableDetails, isFieldEditor, isRelationDetails, isFieldDetails, table, field]);
 
   // Dynamically compute optimal card width based on active content when expanded
   useEffect(() => {
@@ -517,6 +595,7 @@ export function DetailsCard(props: DetailsCardProps) {
         isFieldEditor,
         isRelationDetails,
         isFieldDetails,
+        tableName: field ? field.name : (table ? displayTableName(table) : undefined),
       });
       setDynamicExpandedWidth((prev) => {
         if (Math.abs(prev - optimal) > 3) {

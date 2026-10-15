@@ -30,3 +30,7 @@ yarn-error.log*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Security & internal threat model documentation
+security/
+
