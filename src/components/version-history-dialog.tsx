@@ -402,15 +402,17 @@ export function VersionHistoryDialog({
                   Milestones ({versions.filter((v) => v.is_manual || v.name).length})
                 </button>
               </div>
-              <button
-                type="button"
-                className="version-reset-all-btn"
-                onClick={() => setShowConfirmResetAll(true)}
-                title="Remove all backup versions and reset to clean baseline"
-              >
-                <Trash2 size={12} />
-                <span>Reset All</span>
-              </button>
+              {versions.length > 0 && (
+                <button
+                  type="button"
+                  className="version-reset-all-btn"
+                  onClick={() => setShowConfirmResetAll(true)}
+                  title="Remove all backup versions and reset to clean baseline"
+                >
+                  <Trash2 size={12} />
+                  <span>Reset All</span>
+                </button>
+              )}
             </div>
 
             <div className="version-timeline-list">

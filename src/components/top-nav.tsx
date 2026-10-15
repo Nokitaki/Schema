@@ -19,6 +19,9 @@ import {
   BookOpen,
   Database,
   AtSign,
+  Bell,
+  ArrowRight,
+  CheckCircle2,
 } from "lucide-react";
 
 interface User {
@@ -59,6 +62,7 @@ export function TopNav({
   onOpenAdminUsers,
   onOpenEditUsername,
   onOpenAccountSettings,
+  onOpenReviewPr,
 }: {
   currentDocumentName: string;
   onSchemaSelect: (id: string) => void;
@@ -81,69 +85,114 @@ export function TopNav({
   onOpenAdminUsers?: () => void;
   onOpenEditUsername?: () => void;
   onOpenAccountSettings?: (tab?: "profile" | "security") => void;
+  onOpenReviewPr?: (prId: string) => void;
 }) {
   const [localUser, setLocalUser] = useState<User | null>(null);
   const currentUser = propUser !== undefined && propUser !== null ? propUser : localUser;
   const [users, setUsers] = useState<User[]>([]);
   const [schemas, setSchemas] = useState<SchemaData[]>([]);
+  const [prs, setPrs] = useState<any[]>([]);
   const [openPrsCount, setOpenPrsCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Close user dropdown when clicking outside
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  const reviewRequests = prs.filter(
+    (p: any) => p.status === "open" && currentUser?.id && p.approver_id === currentUser.id
+  );
+  const myCreatedPrs = prs.filter(
+    (p: any) => p.status === "open" && currentUser?.id && p.creator_id === currentUser.id
+  );
+
+  // Close menus when clicking outside
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setMenuOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotifOpen(false);
+      }
     }
-    if (menuOpen) {
+    if (menuOpen || notifOpen) {
       document.addEventListener("mousedown", handleClickOutside);
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [menuOpen]);
+  }, [menuOpen, notifOpen]);
 
-  // Fetch session and list of users/schemas on mount
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const authRes = await fetch("/api/auth");
-        const authData = await authRes.json();
-        if (authData.user) {
-          setLocalUser(authData.user);
+  // Fetch session and list of users/schemas/prs
+  const loadData = async () => {
+    try {
+      const authRes = await fetch("/api/auth");
+      const authData = await authRes.json();
+      if (authData.user) {
+        setLocalUser(authData.user);
+        if (!currentUser || currentUser.id !== authData.user.id) {
           onUserChange?.(authData.user);
-
-          try {
-            const usersRes = await fetch("/api/users");
-            const usersData = await usersRes.json();
-            if (Array.isArray(usersData)) setUsers(usersData);
-          } catch {}
-
-          try {
-            const schemasRes = await fetch("/api/schemas");
-            const schemasData = await schemasRes.json();
-            if (Array.isArray(schemasData)) setSchemas(schemasData);
-          } catch {}
-
-          try {
-            const prsRes = await fetch("/api/prs");
-            const prsData = await prsRes.json();
-            if (Array.isArray(prsData)) {
-              setOpenPrsCount(prsData.filter((p: any) => p.status === "open").length);
-            }
-          } catch {}
-        } else {
-          setLocalUser(null);
-          onUserChange?.(null);
-          setUsers([]);
-          setSchemas([]);
-          setOpenPrsCount(0);
         }
-      } catch {}
-    }
+
+        try {
+          const usersRes = await fetch("/api/users");
+          const usersData = await usersRes.json();
+          if (Array.isArray(usersData)) setUsers(usersData);
+        } catch {}
+
+        try {
+          const schemasRes = await fetch("/api/schemas");
+          const schemasData = await schemasRes.json();
+          if (Array.isArray(schemasData)) setSchemas(schemasData);
+        } catch {}
+
+        try {
+          const prsRes = await fetch("/api/prs");
+          const prsData = await prsRes.json();
+          if (Array.isArray(prsData)) {
+            setPrs(prsData);
+            setOpenPrsCount(prsData.filter((p: any) => p.status === "open").length);
+          }
+        } catch {}
+      } else {
+        setLocalUser(null);
+        if (currentUser) {
+          onUserChange?.(null);
+        }
+        setUsers([]);
+        setSchemas([]);
+        setPrs([]);
+        setOpenPrsCount(0);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
     loadData();
+
+    // Listen to real-time events across windows/modals
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel("schema_user_channel");
+      channel.onmessage = (event) => {
+        if (
+          event.data?.type === "PR_CREATED" ||
+          event.data?.type === "PR_UPDATED" ||
+          event.data?.type === "USER_CHANGED" ||
+          event.data?.type === "USER_LOGGED_IN"
+        ) {
+          loadData();
+        }
+      };
+    } catch {}
+
+    const interval = setInterval(loadData, 15000);
+
+    return () => {
+      channel?.close();
+      clearInterval(interval);
+    };
   }, []);
 
   async function handleLogout() {
@@ -501,16 +550,254 @@ export function TopNav({
               fontWeight: 500,
               transition: 'all 120ms ease'
             }}
-            title="View Pull Requests"
+            title={
+              openPrsCount > 0
+                ? `${openPrsCount} open pull request${openPrsCount > 1 ? "s" : ""}${myCreatedPrs.length > 0 ? ` (${myCreatedPrs.length} by you)` : ""}`
+                : "View Pull Requests"
+            }
           >
             <GitPullRequest size={13} color="var(--accent)" />
             <span>Pull Requests</span>
             {openPrsCount > 0 && (
-              <span style={{ fontSize: '10px', background: '#e0f2fe', color: '#0369a1', padding: '1px 6px', borderRadius: '10px', fontWeight: 600 }}>
+              <span
+                style={{
+                  minWidth: "18px",
+                  height: "18px",
+                  borderRadius: "9999px",
+                  background: "#2563eb",
+                  color: "#ffffff",
+                  fontSize: "11px",
+                  fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  padding: "0 5px",
+                  lineHeight: 1,
+                  boxShadow: "0 1px 3px rgba(37, 99, 235, 0.35)",
+                }}
+              >
                 {openPrsCount}
               </span>
             )}
           </button>
+        )}
+
+        {/* Bell Icon Notification for Assigned Reviewer */}
+        {currentUser && (
+          <div ref={notifRef} style={{ position: "relative" }}>
+            <button
+              type="button"
+              onClick={() => setNotifOpen(!notifOpen)}
+              style={{
+                background: notifOpen ? "var(--surface-active, rgba(0,0,0,0.06))" : "var(--surface-subtle)",
+                border: "1px solid var(--border)",
+                borderRadius: "6px",
+                padding: "4px 8px",
+                fontSize: "12px",
+                color: reviewRequests.length > 0 ? "var(--text)" : "var(--muted)",
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "5px",
+                fontWeight: 500,
+                position: "relative",
+                transition: "all 120ms ease",
+              }}
+              title={
+                reviewRequests.length > 0
+                  ? `${reviewRequests.length} pull request${reviewRequests.length > 1 ? "s" : ""} awaiting your review`
+                  : "Notifications (No pending reviews)"
+              }
+              aria-label="Review Notifications"
+            >
+              <Bell size={14} color={reviewRequests.length > 0 ? "var(--accent)" : "currentColor"} />
+              {reviewRequests.length > 0 && (
+                <span
+                  style={{
+                    minWidth: "16px",
+                    height: "16px",
+                    borderRadius: "9999px",
+                    background: "#ef4444",
+                    color: "#ffffff",
+                    fontSize: "10px",
+                    fontWeight: 700,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    padding: "0 4px",
+                    lineHeight: 1,
+                    boxShadow: "0 1px 3px rgba(239, 68, 68, 0.4)",
+                  }}
+                >
+                  {reviewRequests.length}
+                </span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: "calc(100% + 6px)",
+                  width: "360px",
+                  maxWidth: "92vw",
+                  maxHeight: "440px",
+                  background: "var(--surface)",
+                  border: "1px solid var(--border)",
+                  borderRadius: "10px",
+                  boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.15)",
+                  zIndex: 1000,
+                  overflow: "hidden",
+                  display: "flex",
+                  flexDirection: "column",
+                }}
+              >
+                {/* Popover Header */}
+                <div
+                  style={{
+                    padding: "12px 16px",
+                    borderBottom: "1px solid var(--border)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    background: "var(--surface-subtle)",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <Bell size={14} color="var(--accent)" />
+                    <span style={{ fontWeight: 600, fontSize: "13px", color: "var(--text)" }}>Review Requests</span>
+                  </div>
+                  {reviewRequests.length > 0 ? (
+                    <span
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: 600,
+                        background: "#fee2e2",
+                        color: "#b91c1c",
+                        padding: "2px 8px",
+                        borderRadius: "12px",
+                      }}
+                    >
+                      {reviewRequests.length} pending
+                    </span>
+                  ) : (
+                    <span
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: 500,
+                        color: "var(--muted)",
+                      }}
+                    >
+                      Caught up
+                    </span>
+                  )}
+                </div>
+
+                {/* Popover List */}
+                <div style={{ overflowY: "auto", maxHeight: "360px", padding: "8px" }}>
+                  {reviewRequests.length === 0 ? (
+                    <div
+                      style={{
+                        padding: "32px 16px",
+                        textAlign: "center",
+                        color: "var(--muted)",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        gap: "8px",
+                      }}
+                    >
+                      <CheckCircle2 size={28} color="#10b981" />
+                      <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--text)" }}>
+                        No pending review requests
+                      </div>
+                      <div style={{ fontSize: "12px", maxWidth: "240px", lineHeight: 1.4 }}>
+                        When a teammate assigns you as an approver on their schema pull request, it will appear here.
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                      {reviewRequests.map((pr: any) => (
+                        <div
+                          key={pr.id}
+                          style={{
+                            background: "var(--surface-subtle)",
+                            border: "1px solid var(--border)",
+                            borderRadius: "8px",
+                            padding: "12px",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "8px",
+                            transition: "border-color 120ms ease",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px" }}>
+                            <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--text)", lineHeight: 1.3 }}>
+                              {pr.title || "Untitled Pull Request"}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: "10px",
+                                fontWeight: 600,
+                                background: "#e0f2fe",
+                                color: "#0369a1",
+                                padding: "2px 6px",
+                                borderRadius: "4px",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              OPEN
+                            </span>
+                          </div>
+
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11px", color: "var(--muted)" }}>
+                            <span style={{ fontWeight: 500 }}>{pr.source_name || "Fork"}</span>
+                            <ArrowRight size={11} />
+                            <span style={{ fontWeight: 500, color: "var(--accent)" }}>{pr.target_name || "Canonical"}</span>
+                          </div>
+
+                          <div style={{ fontSize: "11px", color: "var(--muted)", display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: "6px", borderTop: "1px solid var(--border)" }}>
+                            <span>Proposed by @{pr.creator_username || pr.creator_name || "user"}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotifOpen(false);
+                                if (onOpenReviewPr) {
+                                  onOpenReviewPr(pr.id);
+                                } else if (onPullRequestsClick) {
+                                  onPullRequestsClick();
+                                }
+                              }}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                padding: "4px 9px",
+                                borderRadius: "5px",
+                                background: "var(--accent)",
+                                color: "#ffffff",
+                                fontSize: "11px",
+                                fontWeight: 600,
+                                border: "none",
+                                cursor: "pointer",
+                                transition: "opacity 120ms ease",
+                              }}
+                              title="Open Pull Request for review"
+                            >
+                              <span>Open Pull Request</span>
+                              <ArrowRight size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         <span className="local-status" style={{ fontSize: '11px', color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>

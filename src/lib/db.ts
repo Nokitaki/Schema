@@ -73,7 +73,7 @@ export function initDb() {
       source_schema_id TEXT NOT NULL REFERENCES schemas(id) ON DELETE CASCADE,
       target_schema_id TEXT NOT NULL REFERENCES schemas(id) ON DELETE CASCADE,
       creator_id TEXT NOT NULL REFERENCES users(id),
-      approver_id TEXT NOT NULL REFERENCES users(id),
+      approver_id TEXT REFERENCES users(id),
       status TEXT NOT NULL DEFAULT 'open',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       reviewed_at DATETIME

@@ -27,6 +27,8 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import type { CatalogItemRecord, CatalogCommentRecord } from "@/lib/db";
+import { ConfirmDialog } from "./confirm-dialog";
+
 
 interface CatalogViewProps {
   currentUser?: any;
@@ -242,6 +244,9 @@ export function CatalogView({
   const [newDesc, setNewDesc] = useState("");
   const [newNotes, setNewNotes] = useState("");
   const [creatingItem, setCreatingItem] = useState(false);
+  const [recipeToDelete, setRecipeToDelete] = useState<{ id: string; title: string } | null>(null);
+  const [isDeletingRecipe, setIsDeletingRecipe] = useState(false);
+
 
   // Load catalog items
   const loadItems = async () => {
@@ -445,18 +450,27 @@ export function CatalogView({
   };
 
   // Delete recipe
-  const handleDeleteRecipe = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this catalog recipe?")) return;
+  const handleDeleteRecipe = (id: string, title?: string) => {
+    setRecipeToDelete({ id, title: title || "this recipe" });
+  };
+
+  const confirmDeleteRecipe = async () => {
+    if (!recipeToDelete) return;
     try {
-      const res = await fetch(`/api/catalog/${id}`, { method: "DELETE" });
+      setIsDeletingRecipe(true);
+      const res = await fetch(`/api/catalog/${recipeToDelete.id}`, { method: "DELETE" });
       if (res.ok) {
         setSelectedItemId(null);
+        setRecipeToDelete(null);
         loadItems();
       }
     } catch (e) {
       console.error("Error deleting catalog recipe:", e);
+    } finally {
+      setIsDeletingRecipe(false);
     }
   };
+
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "#0b0f17", color: "#f1f5f9" }}>
@@ -754,7 +768,7 @@ export function CatalogView({
 
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <button
-                    onClick={() => handleDeleteRecipe(selectedItemDetails.id)}
+                    onClick={() => handleDeleteRecipe(selectedItemDetails.id, selectedItemDetails.title)}
                     style={{
                       background: "rgba(239, 68, 68, 0.1)",
                       border: "1px solid rgba(239, 68, 68, 0.25)",
@@ -1332,6 +1346,22 @@ export function CatalogView({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={!!recipeToDelete}
+        title="Delete Recipe"
+        message={
+          <>
+            Are you sure you want to delete <strong>{recipeToDelete?.title}</strong>? This action cannot be undone.
+          </>
+        }
+        confirmLabel="Delete Recipe"
+        cancelLabel="Cancel"
+        variant="danger"
+        loading={isDeletingRecipe}
+        onConfirm={confirmDeleteRecipe}
+        onCancel={() => setRecipeToDelete(null)}
+      />
     </div>
   );
 }

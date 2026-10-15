@@ -15,8 +15,10 @@ import {
   FileCode2,
   Table2,
   KeyRound,
-  MessageSquareText
+  MessageSquareText,
 } from "lucide-react";
+import { ConfirmDialog } from "./confirm-dialog";
+
 
 interface PullRequestItem {
   id: string;
@@ -34,14 +36,14 @@ interface PullRequestDetail {
   source_schema_id: string;
   target_schema_id: string;
   creator_id: string;
-  approver_id: string;
+  approver_id: string | null;
   status: "open" | "approved" | "rejected" | "closed";
   created_at: string;
   reviewed_at: string | null;
   creator_name: string;
   creator_username: string;
-  approver_name: string;
-  approver_username: string;
+  approver_name: string | null;
+  approver_username: string | null;
   source_name: string;
   source_dbml: string;
   target_name: string;
@@ -60,12 +62,14 @@ export function ReviewPRDialog({
   prId: string | null;
   currentUser: any;
   onClose: () => void;
-  onMerged?: () => void;
+  onMerged?: (outcome?: "approved" | "rejected", prId?: string) => void;
 }) {
   const [pr, setPr] = useState<PullRequestDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showRejectConfirm, setShowRejectConfirm] = useState(false);
+
 
   useEffect(() => {
     if (!prId) {
@@ -119,7 +123,12 @@ export function ReviewPRDialog({
       if (data.error) throw new Error(data.error);
       
       setPr(prev => prev ? { ...prev, status: "approved" } : null);
-      if (onMerged) onMerged();
+      try {
+        const channel = new BroadcastChannel("schema_user_channel");
+        channel.postMessage({ type: "PR_UPDATED", prId: pr.id, status: "approved" });
+        channel.close();
+      } catch {}
+      if (onMerged) onMerged("approved", pr.id);
       dialogRef.current?.close();
       onClose();
     } catch (err: any) {
@@ -128,9 +137,8 @@ export function ReviewPRDialog({
     }
   }
 
-  async function handleReject() {
+  async function executeReject() {
     if (!pr) return;
-    if (!confirm("Are you sure you want to reject this pull request?")) return;
     try {
       setSubmitting(true);
       setError(null);
@@ -143,7 +151,12 @@ export function ReviewPRDialog({
       if (data.error) throw new Error(data.error);
 
       setPr(prev => prev ? { ...prev, status: "rejected" } : null);
-      if (onMerged) onMerged();
+      try {
+        const channel = new BroadcastChannel("schema_user_channel");
+        channel.postMessage({ type: "PR_UPDATED", prId: pr.id, status: "rejected" });
+        channel.close();
+      } catch {}
+      if (onMerged) onMerged("rejected", pr.id);
       dialogRef.current?.close();
       onClose();
     } catch (err: any) {
@@ -151,6 +164,7 @@ export function ReviewPRDialog({
       setSubmitting(false);
     }
   }
+
 
   const isAdmin = currentUser?.role === "admin";
   const isApprover = pr?.approver_id === currentUser?.id;
@@ -183,8 +197,12 @@ export function ReviewPRDialog({
               </h2>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "4px", fontSize: "12px", color: "var(--muted)" }}>
                 <span>Proposed by <strong>@{pr?.creator_username}</strong></span>
-                <span>·</span>
-                <span>Assigned to <strong>@{pr?.approver_username}</strong></span>
+                {pr?.approver_username && (
+                  <>
+                    <span>·</span>
+                    <span>Assigned to <strong>@{pr.approver_username}</strong></span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -311,7 +329,7 @@ export function ReviewPRDialog({
               <div>
                 {!canReview && pr.status === "open" && (
                   <span style={{ fontSize: "11px", color: "var(--muted)", display: "flex", alignItems: "center", gap: "4px" }}>
-                    <Clock size={12} /> Only @{pr.approver_username} or Admin can merge
+                    <Clock size={12} /> {pr.approver_username ? `Only @${pr.approver_username} or Admin can merge` : "Only Admin can merge"}
                   </span>
                 )}
                 {pr.status === "approved" && (
@@ -344,7 +362,7 @@ export function ReviewPRDialog({
                       type="button"
                       className="button secondary small"
                       style={{ color: "#b91c1c", borderColor: "#fca5a5" }}
-                      onClick={handleReject}
+                      onClick={() => setShowRejectConfirm(true)}
                       disabled={submitting}
                     >
                       Reject
@@ -372,6 +390,22 @@ export function ReviewPRDialog({
           </>
         ) : null}
       </div>
+
+      <ConfirmDialog
+        isOpen={showRejectConfirm}
+        title="Reject Pull Request"
+        message={
+          <>
+            Are you sure you want to reject <strong>#{pr?.id} {pr?.title}</strong>?
+          </>
+        }
+        confirmLabel="Reject PR"
+        cancelLabel="Cancel"
+        variant="danger"
+        loading={submitting}
+        onConfirm={executeReject}
+        onCancel={() => setShowRejectConfirm(false)}
+      />
     </dialog>
   );
 }

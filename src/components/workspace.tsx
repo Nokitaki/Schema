@@ -11,6 +11,7 @@ import { SettingsDialog } from "./settings-dialog";
 import { TopNav } from "./top-nav";
 import { Dashboard } from "./dashboard";
 import { CreatePRDialog } from "./create-pr-dialog";
+import { ReviewPRDialog } from "./review-pr-dialog";
 import { SchemaSearch } from "./schema-search";
 import { TableEditorModal } from "./table-editor-modal";
 import { VersionHistoryDialog } from "./version-history-dialog";
@@ -20,6 +21,7 @@ import { AccountSettingsModal } from "./account-settings-modal";
 import { AdminUsersModal } from "./admin-users-modal";
 import { DataDictionary } from "./data-dictionary";
 import { CatalogView } from "./catalog-view";
+import { ConfirmDialog } from "./confirm-dialog";
 import { layoutSchema } from "@/lib/layout";
 import { SAMPLE_NAME, SAMPLE_SOURCE } from "@/lib/sample";
 import { decodeWorkspace, INITIAL_WORKSPACE, STORAGE_KEY, type SavedWorkspace } from "@/lib/storage";
@@ -44,6 +46,23 @@ export function Workspace() {
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [showAdminUsersModal, setShowAdminUsersModal] = useState(false);
   const [authModalPrompt, setAuthModalPrompt] = useState<string | undefined>(undefined);
+  const [confirmDialogConfig, setConfirmDialogConfig] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: React.ReactNode;
+    confirmLabel?: string;
+    cancelLabel?: string;
+    variant?: "primary" | "danger" | "warning";
+    loading?: boolean;
+    onConfirm: () => void;
+    onCancel?: () => void;
+  }>({
+    isOpen: false,
+    title: "",
+    message: "",
+    onConfirm: () => {},
+  });
+
   const [document, setDocument] = useState<SavedWorkspace>(INITIAL_WORKSPACE);
   const [schema, setSchema] = useState<DiagramSchema>(EMPTY_SCHEMA);
   const [busy, setBusy] = useState(true);
@@ -73,7 +92,13 @@ export function Workspace() {
   const [showAddTableModal, setShowAddTableModal] = useState(false);
   const [undoStack, setUndoStack] = useState<Array<{ source: string; description: string }>>([]);
   const [redoStack, setRedoStack] = useState<Array<{ source: string; description: string }>>([]);
-  const [dashboardTab, setDashboardTab] = useState<"schemas" | "prs">("schemas");
+  const [dashboardTab, setDashboardTab] = useState<"schemas" | "prs">(() => {
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("schema:dashboardTab") as "schemas" | "prs";
+      if (saved === "schemas" || saved === "prs") return saved;
+    }
+    return "schemas";
+  });
   const [toolbarPage, setToolbarPage] = useState(0);
   const [draggingFile, setDraggingFile] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
@@ -86,6 +111,8 @@ export function Workspace() {
   const helpDialog = useRef<HTMLDialogElement>(null);
   const prDialog = useRef<HTMLDialogElement>(null);
   const versionHistoryDialog = useRef<HTMLDialogElement>(null);
+  const [activeReviewPrId, setActiveReviewPrId] = useState<string | null>(null);
+  const workspaceReviewPrRef = useRef<HTMLDialogElement>(null);
   const abortRequest = useRef<AbortController | null>(null);
   const latestDocument = useRef(document);
   const savePositionsTimeout = useRef<NodeJS.Timeout | null>(null);
@@ -251,7 +278,23 @@ export function Workspace() {
 
   const loadSchemaById = useCallback(
     async (id: string, options: { skipConfirm?: boolean } = {}) => {
-      if (!options.skipConfirm && dirty && !window.confirm("Replace your unapplied DBML changes with this schema?")) return;
+      if (!options.skipConfirm && dirty) {
+        setConfirmDialogConfig({
+          isOpen: true,
+          title: "Switch Schema",
+          message: "You have unapplied DBML changes. Are you sure you want to switch schemas and replace them?",
+          confirmLabel: "Switch Schema",
+          variant: "warning",
+          onConfirm: () => {
+            setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+            loadSchemaById(id, { skipConfirm: true });
+          },
+          onCancel: () => {
+            setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+          },
+        });
+        return;
+      }
       try {
         setBusy(true);
         const response = await fetch(`/api/schemas/${id}`);
@@ -737,45 +780,59 @@ export function Workspace() {
   );
 
   const handleResetAllPreferences = useCallback(async () => {
-    if (!window.confirm("Reset all your diagram settings to system defaults?")) return;
-    try {
-      const res = await fetch(`/api/user-preferences?user_id=${currentUser?.id || ""}`, {
-        method: "DELETE",
-      });
-      if (res.ok) {
-        let canonicalPositions: Positions = {};
-        if (currentSchema?.layout_positions) {
-          try {
-            canonicalPositions = typeof currentSchema.layout_positions === "string"
-              ? JSON.parse(currentSchema.layout_positions)
-              : currentSchema.layout_positions;
-          } catch {}
+    setConfirmDialogConfig({
+      isOpen: true,
+      title: "Reset Diagram Settings",
+      message: "Reset all your diagram layout and display preferences to system defaults?",
+      confirmLabel: "Reset Settings",
+      variant: "warning",
+      onConfirm: async () => {
+        setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+        try {
+          const res = await fetch(`/api/user-preferences?user_id=${currentUser?.id || ""}`, {
+            method: "DELETE",
+          });
+          if (res.ok) {
+            let canonicalPositions: Positions = {};
+            if (currentSchema?.layout_positions) {
+              try {
+                canonicalPositions =
+                  typeof currentSchema.layout_positions === "string"
+                    ? JSON.parse(currentSchema.layout_positions)
+                    : currentSchema.layout_positions;
+              } catch {}
+            }
+            setUserPreferences({
+              settings: {},
+              table_colors: {},
+              layout_positions: {},
+            });
+            userPreferencesRef.current = {
+              settings: {},
+              table_colors: {},
+              layout_positions: {},
+            };
+            setDocument((doc) => ({
+              ...doc,
+              settings: { ...DEFAULT_SETTINGS },
+              ...(Object.keys(canonicalPositions).length > 0 ? { positions: canonicalPositions } : {}),
+            }));
+            if (Object.keys(canonicalPositions).length > 0) {
+              latestDocument.current.positions = canonicalPositions;
+            }
+            setShowDetails(DEFAULT_SETTINGS.showDetails ?? true);
+            setStatus("Reset all diagram viewer preferences to system defaults.");
+          }
+        } catch {
+          setStatus("Could not reset preferences.");
         }
-        setUserPreferences({
-          settings: {},
-          table_colors: {},
-          layout_positions: {},
-        });
-        userPreferencesRef.current = {
-          settings: {},
-          table_colors: {},
-          layout_positions: {},
-        };
-        setDocument((doc) => ({
-          ...doc,
-          settings: { ...DEFAULT_SETTINGS },
-          ...(Object.keys(canonicalPositions).length > 0 ? { positions: canonicalPositions } : {}),
-        }));
-        if (Object.keys(canonicalPositions).length > 0) {
-          latestDocument.current.positions = canonicalPositions;
-        }
-        setShowDetails(DEFAULT_SETTINGS.showDetails ?? true);
-        setStatus("Reset all diagram viewer preferences to system defaults.");
-      }
-    } catch {
-      setStatus("Could not reset preferences.");
-    }
+      },
+      onCancel: () => {
+        setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+      },
+    });
   }, [currentUser?.id, currentSchema?.layout_positions]);
+
   // Real-time broadcast channel to react to version creations across tabs
   useEffect(() => {
     if (typeof window === "undefined" || !("BroadcastChannel" in window) || !currentSchema?.id) return;
@@ -1366,15 +1423,37 @@ export function Workspace() {
     if (!file) return;
     if (!/\.dbml$/i.test(file.name)) { setStatus("Choose a file with the .dbml extension."); return; }
     if (file.size > MAX_SOURCE_BYTES) { setStatus("Please choose a DBML file smaller than 2 MB."); return; }
-    if (dirty && !window.confirm("Replace your unapplied DBML changes with this file?")) return;
-    try {
-      const source = await file.text();
-      setDocument((current) => ({ ...current, source, name: file.name }));
-      await applySource(source, { name: file.name, positions: {}, fit: true });
-    } catch { setStatus("Couldn’t open that file. Please try again."); }
+
+    const executeImport = async () => {
+      try {
+        const source = await file.text();
+        setDocument((current) => ({ ...current, source, name: file.name }));
+        await applySource(source, { name: file.name, positions: {}, fit: true });
+      } catch {
+        setStatus("Couldn’t open that file. Please try again.");
+      }
+    };
+
+    if (dirty) {
+      setConfirmDialogConfig({
+        isOpen: true,
+        title: "Replace Changes",
+        message: "You have unapplied DBML changes. Replace them with the selected file?",
+        confirmLabel: "Replace",
+        variant: "warning",
+        onConfirm: () => {
+          setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+          executeImport();
+        },
+        onCancel: () => {
+          setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+        },
+      });
+      return;
+    }
+
+    await executeImport();
   }
-
-
 
   function downloadSource() {
     const url = URL.createObjectURL(new Blob([document.source], { type: "text/plain;charset=utf-8" }));
@@ -1385,11 +1464,33 @@ export function Workspace() {
   }
 
   function loadExample() {
-    if (document.source !== SAMPLE_SOURCE && !window.confirm("Replace this workspace with the example? Download your DBML first if you want to keep it.")) return;
-    setDocument((current) => ({ ...current, source: SAMPLE_SOURCE, name: SAMPLE_NAME }));
-    void applySource(SAMPLE_SOURCE, { name: SAMPLE_NAME, positions: {}, fit: true });
-    helpDialog.current?.close();
+    const executeLoadExample = () => {
+      setDocument((current) => ({ ...current, source: SAMPLE_SOURCE, name: SAMPLE_NAME }));
+      void applySource(SAMPLE_SOURCE, { name: SAMPLE_NAME, positions: {}, fit: true });
+      helpDialog.current?.close();
+    };
+
+    if (document.source !== SAMPLE_SOURCE) {
+      setConfirmDialogConfig({
+        isOpen: true,
+        title: "Load Example Workspace",
+        message: "Replace current workspace with the example? Download your DBML first if you want to keep it.",
+        confirmLabel: "Load Example",
+        variant: "warning",
+        onConfirm: () => {
+          setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+          executeLoadExample();
+        },
+        onCancel: () => {
+          setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+        },
+      });
+      return;
+    }
+
+    executeLoadExample();
   }
+
 
   const fetchSchemas = useCallback(() => {
     fetch("/api/schemas")
@@ -1754,7 +1855,15 @@ export function Workspace() {
       currentDocumentName={document.name.replace(/\.dbml$/i, "")}
       onSchemaSelect={loadSchemaById}
       storageWarning={storageWarning}
-      onHomeClick={() => { fetchSchemas(); setDashboardTab("schemas"); setViewMode("dashboard"); try { localStorage.setItem("schema:viewMode", "dashboard"); } catch {} }}
+      onHomeClick={() => {
+        fetchSchemas();
+        setDashboardTab("schemas");
+        setViewMode("dashboard");
+        try {
+          localStorage.setItem("schema:viewMode", "dashboard");
+          localStorage.setItem("schema:dashboardTab", "schemas");
+        } catch {}
+      }}
       onPullRequestsClick={() => {
         if (!currentUser) {
           setAuthModalPrompt("Please sign in to view and manage pull requests.");
@@ -1764,7 +1873,10 @@ export function Workspace() {
         fetchSchemas();
         setDashboardTab("prs");
         setViewMode("dashboard");
-        try { localStorage.setItem("schema:viewMode", "dashboard"); } catch {}
+        try {
+          localStorage.setItem("schema:viewMode", "dashboard");
+          localStorage.setItem("schema:dashboardTab", "prs");
+        } catch {}
       }}
       onDiagramClick={() => {
         setViewMode("diagram");
@@ -1784,13 +1896,11 @@ export function Workspace() {
       onOpenHistory={() => handleOpenHistory()}
       currentUser={currentUser}
       onUserChange={(newUser) => {
+        if (currentUser?.id === newUser?.id) return;
         setCurrentUser(newUser);
         if (newUser) {
           loadUserPreferences(newUser.id);
           fetchSchemas();
-          setViewMode("dashboard");
-          setDashboardTab("schemas");
-          try { localStorage.setItem("schema:viewMode", "dashboard"); } catch {}
         }
       }}
       onOpenAuth={() => {
@@ -1812,6 +1922,10 @@ export function Workspace() {
         setShowAccountSettingsModal(true);
       }}
       onOpenAdminUsers={() => setShowAdminUsersModal(true)}
+      onOpenReviewPr={(prId) => {
+        setActiveReviewPrId(prId);
+        workspaceReviewPrRef.current?.showModal();
+      }}
     />
 
     {!currentUser && authChecked ? (
@@ -1865,6 +1979,12 @@ export function Workspace() {
         onSchemaForked={fetchSchemas}
         currentUser={currentUser}
         initialTab={dashboardTab}
+        onTabChange={(tab) => {
+          setDashboardTab(tab);
+          try {
+            localStorage.setItem("schema:dashboardTab", tab);
+          } catch {}
+        }}
         onRequireAuth={(prompt) => {
           setAuthModalPrompt(prompt);
           setShowAuthModal(true);
@@ -1935,7 +2055,11 @@ export function Workspace() {
                 {currentSchema?.is_source_of_truth === 0 && (
                   <button
                     className="button button-pr"
-                    onClick={() => prDialog.current?.showModal()}
+                    onClick={() => {
+                      if (!prDialog.current?.open) {
+                        prDialog.current?.showModal();
+                      }
+                    }}
                     title="Submit Pull Request to Canonical Schema"
                   >
                     <GitPullRequest size={14} />
@@ -2148,10 +2272,18 @@ export function Workspace() {
       currentDbml={document.source}
       currentRemarks={remarks}
       currentUser={currentUser}
-      onSuccess={() => {
-        setStatus("Pull request submitted successfully!");
+      onSuccess={(result) => {
+        const isSync = result?.isSyncUpstream || result?.status === "approved";
+        setStatus(isSync ? "Upstream changes synced successfully!" : "Pull request submitted successfully!");
+        setDashboardTab("prs");
+        try {
+          localStorage.setItem("schema:dashboardTab", "prs");
+          localStorage.setItem("schema:prFilter", isSync ? "approved" : "open");
+        } catch {}
         fetchSchemas();
-        setViewMode("dashboard");
+        if (isSync && currentSchema?.id) {
+          loadSchemaById(currentSchema.id, { skipConfirm: true });
+        }
       }}
     />
     <VersionHistoryDialog
@@ -2209,6 +2341,47 @@ export function Workspace() {
       onClose={() => setShowAdminUsersModal(false)}
       currentUserId={currentUser?.id}
       currentUser={currentUser}
+    />
+    <ReviewPRDialog
+      dialogRef={workspaceReviewPrRef}
+      prId={activeReviewPrId}
+      currentUser={currentUser}
+      onClose={() => setActiveReviewPrId(null)}
+      onMerged={(outcome) => {
+        if (outcome === "rejected") {
+          setDashboardTab("prs");
+          try {
+            localStorage.setItem("schema:dashboardTab", "prs");
+            localStorage.setItem("schema:prFilter", "rejected");
+          } catch {}
+        } else if (outcome === "approved") {
+          setDashboardTab("prs");
+          try {
+            localStorage.setItem("schema:dashboardTab", "prs");
+            localStorage.setItem("schema:prFilter", "approved");
+          } catch {}
+        }
+        fetchSchemas();
+        try {
+          const channel = new BroadcastChannel("schema_user_channel");
+          channel.postMessage({ type: "PR_UPDATED", prId: activeReviewPrId, status: outcome });
+          channel.close();
+        } catch {}
+      }}
+    />
+    <ConfirmDialog
+      isOpen={confirmDialogConfig.isOpen}
+      title={confirmDialogConfig.title}
+      message={confirmDialogConfig.message}
+      confirmLabel={confirmDialogConfig.confirmLabel}
+      cancelLabel={confirmDialogConfig.cancelLabel}
+      variant={confirmDialogConfig.variant}
+      loading={confirmDialogConfig.loading}
+      onConfirm={confirmDialogConfig.onConfirm}
+      onCancel={
+        confirmDialogConfig.onCancel ||
+        (() => setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false })))
+      }
     />
   </div>;
 }

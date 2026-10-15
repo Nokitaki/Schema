@@ -59,11 +59,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Title is required" }, { status: 400 });
     }
 
-    if (!approverId) {
-      return NextResponse.json({ error: "Approver is required" }, { status: 400 });
-    }
-
-    const sourceSchema = db.prepare("SELECT id, owner_id, forked_from_id FROM schemas WHERE id = ?").get(sourceSchemaId) as any;
+    const sourceSchema = db.prepare("SELECT id, owner_id, forked_from_id, source_dbml FROM schemas WHERE id = ?").get(sourceSchemaId) as any;
     const effectiveTargetId = targetSchemaId || sourceSchema?.forked_from_id;
     const targetSchema = effectiveTargetId ? db.prepare("SELECT id, owner_id, forked_from_id FROM schemas WHERE id = ?").get(effectiveTargetId) as any : null;
 
@@ -71,25 +67,39 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Source or Target schema not found" }, { status: 404 });
     }
 
-    const user = db.prepare("SELECT role FROM users WHERE id = ?").get(userId) as any;
-    const isAdmin = user?.role === "admin";
-    if (sourceSchema.owner_id !== userId && targetSchema.owner_id !== userId && !isAdmin) {
-      return NextResponse.json({ error: "Forbidden: You don't have permission to propose PRs for these schemas" }, { status: 403 });
+    const isSyncUpstream = targetSchema.owner_id === userId;
+    if (!isSyncUpstream && !approverId) {
+      return NextResponse.json({ error: "Approver is required" }, { status: 400 });
     }
 
-    const approver = db.prepare("SELECT id FROM users WHERE id = ?").get(approverId);
-    if (!approver) {
-      return NextResponse.json({ error: "Selected approver does not exist" }, { status: 400 });
+    const effectiveApproverId = isSyncUpstream ? null : approverId;
+    if (!isSyncUpstream && effectiveApproverId) {
+      const approver = db.prepare("SELECT id FROM users WHERE id = ?").get(effectiveApproverId);
+      if (!approver) {
+        return NextResponse.json({ error: "Selected approver does not exist" }, { status: 400 });
+      }
     }
 
     const prId = `pr-${crypto.randomUUID()}`;
+    const initialStatus = isSyncUpstream ? "approved" : "open";
+    const reviewedAt = isSyncUpstream ? new Date().toISOString() : null;
     
     const insertPR = db.prepare(`
-      INSERT INTO pull_requests (id, title, description, source_schema_id, target_schema_id, creator_id, approver_id, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'open')
+      INSERT INTO pull_requests (id, title, description, source_schema_id, target_schema_id, creator_id, approver_id, status, reviewed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    insertPR.run(prId, title.trim(), description?.trim() || "", sourceSchemaId, effectiveTargetId, userId, approverId);
+    insertPR.run(
+      prId,
+      title.trim(),
+      description?.trim() || "",
+      sourceSchemaId,
+      effectiveTargetId,
+      userId,
+      effectiveApproverId,
+      initialStatus,
+      reviewedAt
+    );
 
     if (Array.isArray(items) && items.length > 0) {
       const insertItem = db.prepare(`
@@ -110,7 +120,30 @@ export async function POST(req: Request) {
       }
     }
 
-    return NextResponse.json({ success: true, prId });
+    // If it's a sync upstream, automatically apply the upstream changes into the target schema (the user's fork)
+    if (isSyncUpstream) {
+      db.prepare(`
+        UPDATE schemas
+        SET source_dbml = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(sourceSchema.source_dbml, targetSchema.id);
+
+      // Sync remarks from canonical schema to the fork
+      const sourceRemarks = db.prepare("SELECT * FROM schema_remarks WHERE schema_id = ?").all(sourceSchema.id) as any[];
+      if (sourceRemarks.length > 0) {
+        const upsertRemark = db.prepare(`
+          INSERT INTO schema_remarks (id, schema_id, target_type, table_name, field_name, remark, updated_by, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(schema_id, target_type, table_name, field_name)
+          DO UPDATE SET remark = excluded.remark, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP
+        `);
+        for (const r of sourceRemarks) {
+          upsertRemark.run(`rem-${crypto.randomUUID()}`, targetSchema.id, r.target_type, r.table_name, r.field_name, r.remark, userId);
+        }
+      }
+    }
+
+    return NextResponse.json({ success: true, prId, status: initialStatus, isSyncUpstream });
   } catch (error: any) {
     console.error("Failed to create PR:", error);
     return NextResponse.json({ error: error?.message || "Failed to create PR" }, { status: 500 });
