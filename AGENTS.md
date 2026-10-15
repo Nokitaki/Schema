@@ -7,3 +7,10 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+
+## Security & File Privacy Constraints
+
+- **Environment Files**: NEVER read, view, grep, or output the contents of `.env` or any `.env.*` files (e.g., `.env.local`, `.env.production`).
+- **Security Directory**: DO NOT inspect, read, or search inside the `security/` directory.
+- **Secrets & Credentials**: If configuration or secrets are needed, ask the user to provide mock values or environment variable names only; never attempt to inspect active secret values.
