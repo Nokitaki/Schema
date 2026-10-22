@@ -90,8 +90,12 @@ export function Workspace() {
   const [isAddingField, setIsAddingField] = useState(false);
   const [isCardFormActive, setIsCardFormActive] = useState(false);
   const [showAddTableModal, setShowAddTableModal] = useState(false);
-  const [undoStack, setUndoStack] = useState<Array<{ source: string; description: string }>>([]);
-  const [redoStack, setRedoStack] = useState<Array<{ source: string; description: string }>>([]);
+  const [undoStack, setUndoStack] = useState<
+    Array<{ type?: "source" | "layout"; source?: string; positions?: Positions; description: string }>
+  >([]);
+  const [redoStack, setRedoStack] = useState<
+    Array<{ type?: "source" | "layout"; source?: string; positions?: Positions; description: string }>
+  >([]);
   const [dashboardTab, setDashboardTab] = useState<"schemas" | "prs">(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("schema:dashboardTab") as "schemas" | "prs";
@@ -115,9 +119,11 @@ export function Workspace() {
   const workspaceReviewPrRef = useRef<HTMLDialogElement>(null);
   const abortRequest = useRef<AbortController | null>(null);
   const latestDocument = useRef(document);
+  latestDocument.current = document;
   const savePositionsTimeout = useRef<NodeJS.Timeout | null>(null);
   const saveSettingsTimeout = useRef<NodeJS.Timeout | null>(null);
   const dragDepth = useRef(0);
+  const hasInitialized = useRef(false);
   const dirty = document.source !== document.appliedSource;
 
   const [userPreferences, setUserPreferences] = useState<{
@@ -278,7 +284,8 @@ export function Workspace() {
 
   const loadSchemaById = useCallback(
     async (id: string, options: { skipConfirm?: boolean } = {}) => {
-      if (!options.skipConfirm && dirty) {
+      const isDirty = latestDocument.current.source !== latestDocument.current.appliedSource;
+      if (!options.skipConfirm && isDirty) {
         setConfirmDialogConfig({
           isOpen: true,
           title: "Switch Schema",
@@ -382,6 +389,8 @@ export function Workspace() {
           settings: { ...latestDocument.current.settings, pinnedTables: schemaPinned },
           fit: !hasSavedPositions,
         });
+        setUndoStack([]);
+        setRedoStack([]);
         setStatus(`Loaded schema: ${schemaData.name}`);
         setViewMode("diagram");
         setReady(true);
@@ -395,10 +404,12 @@ export function Workspace() {
         throw err;
       }
     },
-    [dirty, applySource]
+    [applySource]
   );
 
   useEffect(() => {
+    if (hasInitialized.current) return;
+    hasInitialized.current = true;
     let cancelled = false;
     async function openWorkspace() {
       // Defer initialization until the client is mounted, keeping the server render deterministic.
@@ -760,9 +771,40 @@ export function Workspace() {
     [currentSchema?.id, document.name, persistPositionsToDb]
   );
 
+  const preDragPositionsRef = useRef<Positions | null>(null);
+
+  const handleNodeDragStart = useCallback(() => {
+    preDragPositionsRef.current = { ...latestDocument.current.positions };
+  }, []);
+
   const handleNodeDragStop = useCallback(() => {
     if (savePositionsTimeout.current) clearTimeout(savePositionsTimeout.current);
-    persistPositionsToDb(latestDocument.current.positions);
+    const currentPos = latestDocument.current.positions;
+    persistPositionsToDb(currentPos);
+
+    if (preDragPositionsRef.current) {
+      let hasChanged = false;
+      for (const [key, pos] of Object.entries(currentPos)) {
+        const prev = preDragPositionsRef.current[key];
+        if (!prev || prev.x !== pos.x || prev.y !== pos.y) {
+          hasChanged = true;
+          break;
+        }
+      }
+      if (hasChanged) {
+        const savedPreDrag = preDragPositionsRef.current;
+        setUndoStack((prev) => [
+          ...prev.slice(-49),
+          {
+            type: "layout",
+            description: "Move table",
+            positions: savedPreDrag,
+          },
+        ]);
+        setRedoStack([]);
+      }
+      preDragPositionsRef.current = null;
+    }
   }, [persistPositionsToDb]);
 
   const changeSettings = useCallback(
@@ -913,7 +955,7 @@ export function Workspace() {
   const mutateSource = useCallback(
     async (nextSource: string, description: string) => {
       const currentSource = document.source;
-      setUndoStack((prev) => [...prev.slice(-49), { source: currentSource, description }]);
+      setUndoStack((prev) => [...prev.slice(-49), { type: "source", source: currentSource, description }]);
       setRedoStack([]); // reset redo stack on new modification
 
       setDocument((current) => ({ ...current, source: nextSource }));
@@ -989,51 +1031,115 @@ export function Workspace() {
     if (undoStack.length === 0) return;
     const lastEntry = undoStack[undoStack.length - 1];
     const newUndo = undoStack.slice(0, -1);
-    const currentSource = document.source;
 
     setUndoStack(newUndo);
-    setRedoStack((prev) => [...prev, { source: currentSource, description: lastEntry.description }]);
 
-    setDocument((current) => ({ ...current, source: lastEntry.source }));
-    await applySource(lastEntry.source, { fit: false });
+    if (lastEntry.type === "layout" && lastEntry.positions) {
+      const currentPositions = { ...latestDocument.current.positions };
+      setRedoStack((prev) => [
+        ...prev,
+        {
+          type: "layout",
+          description: lastEntry.description,
+          positions: currentPositions,
+        },
+      ]);
 
-    if (currentSchema?.id) {
-      setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: lastEntry.source } : null));
-      try {
-        await fetch(`/api/schemas/${currentSchema.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source_dbml: lastEntry.source }),
-        });
-      } catch {}
+      const restoredPositions = lastEntry.positions;
+      setDocument((current) => ({ ...current, positions: restoredPositions }));
+      latestDocument.current = { ...latestDocument.current, positions: restoredPositions };
+      persistPositionsToDb(restoredPositions);
+      if (lastEntry.description === "Auto layout") {
+        fitDiagram();
+      }
+      setStatus(`Undid: ${lastEntry.description}`);
+      return;
+    }
+
+    const currentSource = latestDocument.current.source;
+    setRedoStack((prev) => [
+      ...prev,
+      {
+        type: "source",
+        source: currentSource,
+        description: lastEntry.description,
+      },
+    ]);
+
+    if (lastEntry.source !== undefined) {
+      setDocument((current) => ({ ...current, source: lastEntry.source! }));
+      await applySource(lastEntry.source, { fit: false });
+
+      if (currentSchema?.id) {
+        setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: lastEntry.source } : null));
+        try {
+          await fetch(`/api/schemas/${currentSchema.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source_dbml: lastEntry.source }),
+          });
+        } catch {}
+      }
     }
     setStatus(`Undid: ${lastEntry.description}`);
-  }, [undoStack, document.source, applySource, currentSchema]);
+  }, [undoStack, applySource, currentSchema, persistPositionsToDb, fitDiagram]);
 
   const handleRedo = useCallback(async () => {
     if (redoStack.length === 0) return;
     const nextEntry = redoStack[redoStack.length - 1];
     const newRedo = redoStack.slice(0, -1);
-    const currentSource = document.source;
 
     setRedoStack(newRedo);
-    setUndoStack((prev) => [...prev, { source: currentSource, description: nextEntry.description }]);
 
-    setDocument((current) => ({ ...current, source: nextEntry.source }));
-    await applySource(nextEntry.source, { fit: false });
+    if (nextEntry.type === "layout" && nextEntry.positions) {
+      const currentPositions = { ...latestDocument.current.positions };
+      setUndoStack((prev) => [
+        ...prev,
+        {
+          type: "layout",
+          description: nextEntry.description,
+          positions: currentPositions,
+        },
+      ]);
 
-    if (currentSchema?.id) {
-      setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: nextEntry.source } : null));
-      try {
-        await fetch(`/api/schemas/${currentSchema.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source_dbml: nextEntry.source }),
-        });
-      } catch {}
+      const restoredPositions = nextEntry.positions;
+      setDocument((current) => ({ ...current, positions: restoredPositions }));
+      latestDocument.current = { ...latestDocument.current, positions: restoredPositions };
+      persistPositionsToDb(restoredPositions);
+      if (nextEntry.description === "Auto layout") {
+        fitDiagram();
+      }
+      setStatus(`Redid: ${nextEntry.description}`);
+      return;
+    }
+
+    const currentSource = latestDocument.current.source;
+    setUndoStack((prev) => [
+      ...prev,
+      {
+        type: "source",
+        source: currentSource,
+        description: nextEntry.description,
+      },
+    ]);
+
+    if (nextEntry.source !== undefined) {
+      setDocument((current) => ({ ...current, source: nextEntry.source! }));
+      await applySource(nextEntry.source, { fit: false });
+
+      if (currentSchema?.id) {
+        setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: nextEntry.source } : null));
+        try {
+          await fetch(`/api/schemas/${currentSchema.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source_dbml: nextEntry.source }),
+          });
+        } catch {}
+      }
     }
     setStatus(`Redid: ${nextEntry.description}`);
-  }, [redoStack, document.source, applySource, currentSchema]);
+  }, [redoStack, applySource, currentSchema, persistPositionsToDb, fitDiagram]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1327,6 +1433,50 @@ export function Workspace() {
       }
     },
     [document.source, mutateSource]
+  );
+
+  const handleDeleteTable = useCallback(
+    async (tableId: string, skipConfirm = false) => {
+      const table = schema.tables.find(
+        (t) => t.id === tableId || t.name.toLowerCase() === tableId.toLowerCase()
+      );
+      if (!table) return;
+
+      const executeDelete = async () => {
+        try {
+          const nextSource = deleteTableFromSchema(document.source, table.name);
+          await mutateSource(nextSource, `Deleted table "${table.name}"`);
+          setSelectedTable(null);
+          setSelectedField(null);
+          setSelectedRelation(null);
+          setShowDetails(false);
+          setStatus(`Deleted table "${table.name}".`);
+        } catch (err: any) {
+          setStatus(`Failed to delete table: ${err.message}`);
+        }
+      };
+
+      if (skipConfirm) {
+        await executeDelete();
+        return;
+      }
+
+      setConfirmDialogConfig({
+        isOpen: true,
+        title: "Delete Table",
+        message: `Are you sure you want to delete table "${table.name}"? All ${table.fields.length} field(s) and any connected relationships will be permanently removed from DBML.`,
+        confirmLabel: "Delete Table",
+        variant: "danger",
+        onConfirm: async () => {
+          setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+          await executeDelete();
+        },
+        onCancel: () => {
+          setConfirmDialogConfig((prev) => ({ ...prev, isOpen: false }));
+        },
+      });
+    },
+    [schema.tables, document.source, mutateSource]
   );
 
   const handleDeleteRelation = useCallback(
@@ -1745,12 +1895,22 @@ export function Workspace() {
         key="auto-layout"
         className="button ghost small"
         onClick={() => {
+          const previousPositions = { ...latestDocument.current.positions };
           const newPositions = layoutSchema(
             schema,
             document.settings.showNotes,
             document.settings.pinnedTables,
             document.positions
           );
+          setUndoStack((prev) => [
+            ...prev.slice(-49),
+            {
+              type: "layout",
+              description: "Auto layout",
+              positions: previousPositions,
+            },
+          ]);
+          setRedoStack([]);
           setDocument((current) => ({
             ...current,
             positions: newPositions,
@@ -2004,7 +2164,7 @@ export function Workspace() {
       />
     ) : (
       <main className={`workspace-body ${showExplorer ? "" : "explorer-hidden"} ${showEditor && editorMode === "docked" ? "editor-open" : ""} ${mobileExplorer ? "mobile-explorer-open" : ""}`}>
-        {showExplorer && <Explorer schema={schema} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onNavigate={navigate} onInspect={inspect} onRelationSelect={selectRelation} onClear={clearSelection} onClose={() => setMobileExplorer(false)} onAddTable={() => setShowAddTableModal(true)} />}
+        {showExplorer && <Explorer schema={schema} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onNavigate={navigate} onInspect={inspect} onRelationSelect={selectRelation} onClear={clearSelection} onClose={() => setMobileExplorer(false)} onAddTable={() => setShowAddTableModal(true)} onDeleteTable={handleDeleteTable} />}
         <section className="main-panel" id="diagram-workspace" tabIndex={-1}>
           {showExplorer && (
             <div className="workspace-titlebar">
@@ -2172,23 +2332,41 @@ export function Workspace() {
             </div>
             <div className="canvas-and-editor">
               {showEditor && <SourceEditor source={document.source} name={document.name} dirty={dirty} busy={busy} error={error} initialMode={editorMode} onModeChange={setEditorMode} onChange={(source) => setDocument((current) => ({ ...current, source }))} onApply={async () => { 
+                const previousSource = document.appliedSource;
+                if (previousSource !== document.source) {
+                  setUndoStack((prev) => [...prev.slice(-49), { type: "source", source: previousSource, description: "Applied DBML editor changes" }]);
+                  setRedoStack([]);
+                }
                 await applySource(document.source, { fit: schema.tables.length === 0 }); 
                 if (currentSchema?.id) {
                   setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: document.source } : null));
                   try {
-                    await fetch(`/api/schemas/${currentSchema.id}`, { 
+                    const res = await fetch(`/api/schemas/${currentSchema.id}`, { 
                       method: "PATCH", 
                       headers: { "Content-Type": "application/json" }, 
                       body: JSON.stringify({ source_dbml: document.source }) 
                     });
-
-                    // Record version for DBML editor apply with real-time update
-                    void recordVersionSnapshot("Applied DBML editor changes", document.source, false);
-                  } catch {}
+                    if (!res.ok) {
+                      const errText = await res.text();
+                      console.error("Failed to save DBML to schema", errText);
+                      let errMsg = "Could not save DBML to server";
+                      try {
+                        const parsed = JSON.parse(errText);
+                        if (parsed.error) errMsg = parsed.error;
+                      } catch {}
+                      setStatus(errMsg);
+                    } else {
+                      // Record version for DBML editor apply with real-time update
+                      void recordVersionSnapshot("Applied DBML editor changes", document.source, false);
+                    }
+                  } catch (err) {
+                    console.error("Error saving DBML:", err);
+                    setStatus("Error saving DBML to server");
+                  }
                 }
               }} onClose={() => setShowEditor(false)} />}
               <div className="diagram-canvas">
-                <ReactFlowProvider><Diagram schema={schema} positions={document.positions} settings={document.settings} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onPositionsChange={changePositions} onNodeDragStop={handleNodeDragStop} onInspect={inspect} onRelationSelect={selectRelation} onNavigate={navigate} onInit={initializeDiagram} onClearSelection={clearSelection} onSettingsChange={changeSettings} onTogglePin={togglePinTable} onStartAddField={handleStartAddField} /></ReactFlowProvider>
+                <ReactFlowProvider><Diagram schema={schema} positions={document.positions} settings={document.settings} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onPositionsChange={changePositions} onNodeDragStart={handleNodeDragStart} onNodeDragStop={handleNodeDragStop} onInspect={inspect} onRelationSelect={selectRelation} onNavigate={navigate} onInit={initializeDiagram} onClearSelection={clearSelection} onSettingsChange={changeSettings} onTogglePin={togglePinTable} onStartAddField={handleStartAddField} onDeleteTable={handleDeleteTable} /></ReactFlowProvider>
                 {busy && <div className="canvas-loading"><LoaderCircle size={19} className="spin" />{ready ? "Reading your DBML…" : "Opening your workspace…"}</div>}
                 {!selectedTable && !selectedRelation && (
                   <div className="canvas-legend">
@@ -2230,6 +2408,7 @@ export function Workspace() {
                     onAddField={handleAddField}
                     onUpdateField={handleUpdateField}
                     onDeleteField={handleDeleteField}
+                    onDeleteTable={handleDeleteTable}
                     isAddingFieldProp={isAddingField}
                     onSetIsAddingField={setIsAddingField}
                     onDeleteRelation={handleDeleteRelation}

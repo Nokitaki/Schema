@@ -322,6 +322,7 @@ interface DetailsCardProps {
   onRemarkChange?: (targetType: "table" | "field", targetName: string, text: string) => void;
   pinnedTables?: Record<string, boolean>;
   onTogglePin?: (tableId: string) => void;
+  onDeleteTable?: (tableId: string) => void;
   onAddField?: (tableId: string, field: FieldInput) => void;
   onUpdateField?: (tableId: string, oldFieldName: string, updatedField: FieldInput) => void;
   onDeleteField?: (tableId: string, fieldName: string) => void;
@@ -362,6 +363,7 @@ export function DetailsCard(props: DetailsCardProps) {
     onRemarkChange,
     pinnedTables,
     onTogglePin,
+    onDeleteTable,
     onAddField,
     onUpdateField,
     onDeleteField,
@@ -437,6 +439,7 @@ export function DetailsCard(props: DetailsCardProps) {
   const [localIsAddingField, setLocalIsAddingField] = useState(false);
   const [editingFieldItem, setEditingFieldItem] = useState<SchemaField | null>(null);
   const [deletingFieldItem, setDeletingFieldItem] = useState<SchemaField | null>(null);
+  const [deletingTable, setDeletingTable] = useState(false);
   const [isDeletingRelation, setIsDeletingRelation] = useState(false);
   const [isEditingRelation, setIsEditingRelation] = useState(false);
   const [reconnectType, setReconnectType] = useState<">" | "<" | "-" | "<>">(">");
@@ -478,6 +481,7 @@ export function DetailsCard(props: DetailsCardProps) {
     // Reset temporary states and manual drag overrides on table/field/relation selection change
     setEditingFieldItem(null);
     setDeletingFieldItem(null);
+    setDeletingTable(false);
     setIsDeletingRelation(false);
     setIsEditingRelation(false);
     setIsManualExpandedWidth(false);
@@ -488,6 +492,7 @@ export function DetailsCard(props: DetailsCardProps) {
     isAddingField ||
     editingFieldItem ||
     deletingFieldItem ||
+    deletingTable ||
     isEditingRelation ||
     isDeletingRelation
   );
@@ -507,6 +512,10 @@ export function DetailsCard(props: DetailsCardProps) {
     }
     if (deletingFieldItem) {
       setDeletingFieldItem(null);
+      return;
+    }
+    if (deletingTable) {
+      setDeletingTable(false);
       return;
     }
     if (isEditingRelation) {
@@ -996,6 +1005,16 @@ export function DetailsCard(props: DetailsCardProps) {
                       <Palette size={14} />
                     </button>
                   )}
+                  {onDeleteTable && (
+                    <button
+                      className="icon-button details-field-action-btn delete-action"
+                      onClick={() => setDeletingTable(true)}
+                      title={`Delete table "${table.name}"`}
+                      aria-label={`Delete table ${table.name}`}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1196,7 +1215,39 @@ export function DetailsCard(props: DetailsCardProps) {
               </div>
             )}
 
-            {(!field || (!editingFieldItem && !deletingFieldItem)) && (
+            {/* Table View: Delete Confirmation */}
+            {!field && deletingTable && (
+              <div className="field-delete-confirm">
+                <div className="delete-confirm-text">
+                  <AlertTriangle size={15} className="delete-alert-icon" />
+                  <span>
+                    Delete table <strong>{table.name}</strong>? All {table.fields.length} field(s) and connected relationships will also be removed.
+                  </span>
+                </div>
+                <div className="delete-confirm-actions">
+                  <button
+                    type="button"
+                    className="button secondary small"
+                    onClick={() => setDeletingTable(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="button danger small"
+                    onClick={() => {
+                      onDeleteTable?.(table.id);
+                      setDeletingTable(false);
+                    }}
+                  >
+                    <Trash2 size={12} />
+                    <span>Delete Table</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {((!field && !deletingTable) || (field && !editingFieldItem && !deletingFieldItem)) && (
               <>
                 <div className="detail-meta">
                   {field ? (

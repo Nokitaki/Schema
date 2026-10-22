@@ -1617,11 +1617,19 @@ h1 { font-size: 26px; font-weight: 550; line-height: 1.2; letter-spacing: -.9px;
 .table-card-header:active { cursor: grabbing; }
 .table-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .table-header-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.table-header-actions { display: flex; align-items: center; gap: 3px; }
 .table-pin-btn { background: transparent; border: none; color: inherit; opacity: 0; padding: 3px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: all 120ms ease; flex-shrink: 0; }
 .table-card:hover .table-pin-btn { opacity: 0.7; }
 .table-pin-btn:hover { opacity: 1 !important; background: rgba(0, 0, 0, 0.12); transform: scale(1.08); }
 .table-pin-btn.is-pinned { opacity: 1 !important; background: rgba(0, 0, 0, 0.18); }
+.table-delete-btn { background: transparent; border: none; color: inherit; opacity: 0; padding: 3px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: all 120ms ease; flex-shrink: 0; }
+.table-card:hover .table-delete-btn { opacity: 0.65; }
+.table-delete-btn:hover { opacity: 1 !important; background: rgba(220, 38, 38, 0.25); color: #ef4444 !important; transform: scale(1.08); }
 .table-card.is-pinned .table-card-header { cursor: default; }
+.table-list-item-wrapper { position: relative; display: flex; align-items: center; width: 100%; }
+.table-list-item-wrapper .explorer-delete-table-btn { position: absolute; right: 6px; opacity: 0; pointer-events: none; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; background: var(--surface, #ffffff); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); cursor: pointer; transition: all 120ms ease; z-index: 2; }
+.table-list-item-wrapper:hover .explorer-delete-table-btn { opacity: 0.75; pointer-events: auto; }
+.table-list-item-wrapper .explorer-delete-table-btn:hover { opacity: 1; background: #fee2e2; color: #dc2626; border-color: #fca5a5; transform: scale(1.08); }
 .details-pin-btn { color: var(--muted); }
 .details-pin-btn:hover { color: var(--accent); background: var(--accent-subtle); }
 .details-pin-btn.is-pinned { color: var(--accent); background: var(--accent-subtle); }

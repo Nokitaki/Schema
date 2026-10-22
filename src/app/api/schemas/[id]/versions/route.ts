@@ -92,8 +92,11 @@ export async function POST(
       is_manual = false,
     } = body;
 
-    if (!source_dbml || typeof source_dbml !== "string" || source_dbml.trim() === "" || source_dbml === "undefined") {
+    if (source_dbml === undefined || typeof source_dbml !== "string" || source_dbml === "undefined") {
       return NextResponse.json({ error: "Valid source_dbml is required for version snapshot" }, { status: 400 });
+    }
+    if (Buffer.byteLength(source_dbml, "utf8") > 2 * 1024 * 1024) {
+      return NextResponse.json({ error: "DBML source exceeds 2 MB limit" }, { status: 413 });
     }
 
     // Get next version number

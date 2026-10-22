@@ -117,3 +117,43 @@ test("user_preferences: stores and isolates layout_positions per user for canoni
   assert.equal(initialCanonical?.layout_positions, afterCanonical?.layout_positions);
 });
 
+test("user_preferences: restoring layout positions after undo persists original positions", () => {
+  const user = `user-undo-${Date.now()}`;
+  createTestUser(user);
+
+  const initialCustomPositions = {
+    CUSTOM_TABLE_1: { x: 150, y: 350 },
+    CUSTOM_TABLE_2: { x: 420, y: 680 },
+  };
+
+  // User sets custom table positions
+  upsertUserPreferences(user, {
+    layout_positions: {
+      "schema-easa": initialCustomPositions,
+    },
+  });
+
+  // User hits auto-layout
+  const autoLayoutPositions = {
+    CUSTOM_TABLE_1: { x: 0, y: 0 },
+    CUSTOM_TABLE_2: { x: 300, y: 0 },
+  };
+  upsertUserPreferences(user, {
+    layout_positions: {
+      "schema-easa": autoLayoutPositions,
+    },
+  });
+  assert.deepEqual(getUserPreferences(user).layout_positions["schema-easa"]["CUSTOM_TABLE_1"], { x: 0, y: 0 });
+
+  // User triggers Undo -> restores initialCustomPositions
+  upsertUserPreferences(user, {
+    layout_positions: {
+      "schema-easa": initialCustomPositions,
+    },
+  });
+
+  const restoredPrefs = getUserPreferences(user);
+  assert.deepEqual(restoredPrefs.layout_positions["schema-easa"]["CUSTOM_TABLE_1"], { x: 150, y: 350 });
+  assert.deepEqual(restoredPrefs.layout_positions["schema-easa"]["CUSTOM_TABLE_2"], { x: 420, y: 680 });
+});
+

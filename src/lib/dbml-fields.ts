@@ -513,11 +513,32 @@ export function deleteTableFromSchema(source: string, tableName: string): string
   result = result.replace(refRegex, "");
 
   // Clean up inline refs in other tables pointing to this table
-  const inlineRefRegex = new RegExp(
-    `,?\\s*ref\\s*:\\s*[><\\-]{1,2}\\s*(?:${escapedTable}|"${escapedTable}")\\.[a-zA-Z0-9_"]+`,
-    "gi"
-  );
-  result = result.replace(inlineRefRegex, "");
+  const inlineTargetPattern = `(?:(?:[A-Za-z0-9_"]+\\.)?(?:${escapedTable}|"${escapedTable}")\\.[a-zA-Z0-9_"]+)`;
+  const inlineRefPattern = new RegExp(`ref\\s*:\\s*[><\\-]{1,2}\\s*${inlineTargetPattern}`, "i");
+
+  result = result.replace(/\[([^\]]*)\]/g, (match, inside) => {
+    if (!inlineRefPattern.test(inside)) {
+      return match;
+    }
+
+    const cleaned = inside
+      .replace(new RegExp(`,?\\s*ref\\s*:\\s*[><\\-]{1,2}\\s*${inlineTargetPattern}\\s*,?`, "gi"), (m: string) => {
+        if (m.startsWith(",") && m.endsWith(",")) return ", ";
+        return "";
+      })
+      .trim()
+      .replace(/^,\s*/, "")
+      .replace(/,\s*$/, "")
+      .replace(/\s*,\s*/g, ", ");
+
+    if (!cleaned) {
+      return "";
+    }
+    return `[${cleaned}]`;
+  });
+
+  // Clean trailing spaces before end of line
+  result = result.replace(/[ \t]+(?=\r?\n)/g, "");
 
   parseDbml(result);
   return result;

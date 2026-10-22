@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, GitBranch, Plus, Search, Table2, X } from "lucide-react";
+import { ChevronRight, GitBranch, Plus, Search, Table2, Trash2, X } from "lucide-react";
 import { displayTableName, type DiagramSchema } from "@/lib/schema";
 
 interface ExplorerProps {
@@ -15,6 +15,7 @@ interface ExplorerProps {
   onClear: () => void;
   onClose: () => void;
   onAddTable?: () => void;
+  onDeleteTable?: (id: string) => void;
 }
 
 export function Explorer(props: ExplorerProps) {
@@ -56,9 +57,37 @@ export function Explorer(props: ExplorerProps) {
           </div>
           <span className="list-section-count">{matches.length}</span>
         </div>
-        {matches.map((item) => <button className={`table-list-item ${table?.id === item.id ? "active" : ""}`} key={item.id} onClick={() => { props.onNavigate(item.id); props.onInspect(item.id); }} aria-label={`Go to ${displayTableName(item)}`}>
-          <span className="table-color" style={{ background: item.color }} /><span className="table-list-name">{displayTableName(item)}</span><span className="list-count">{item.fields.length}</span><ChevronRight size={13} />
-        </button>)}
+        {matches.map((item) => (
+          <div className="table-list-item-wrapper" key={item.id}>
+            <button
+              className={`table-list-item ${table?.id === item.id ? "active" : ""}`}
+              onClick={() => {
+                props.onNavigate(item.id);
+                props.onInspect(item.id);
+              }}
+              aria-label={`Go to ${displayTableName(item)}`}
+            >
+              <span className="table-color" style={{ background: item.color }} />
+              <span className="table-list-name">{displayTableName(item)}</span>
+              <span className="list-count">{item.fields.length}</span>
+              <ChevronRight size={13} />
+            </button>
+            {props.onDeleteTable && (
+              <button
+                type="button"
+                className="explorer-delete-table-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  props.onDeleteTable?.(item.id);
+                }}
+                title={`Delete table "${displayTableName(item)}"`}
+                aria-label={`Delete table ${displayTableName(item)}`}
+              >
+                <Trash2 size={12} />
+              </button>
+            )}
+          </div>
+        ))}
         {matches.length === 0 && <p className="list-empty">{query ? "No tables match your search." : "Your tables will appear here."}</p>}
       </> : <>
         <div className="list-section-label">RELATIONSHIPS <span>{relations.length}</span></div>

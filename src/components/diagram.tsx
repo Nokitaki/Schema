@@ -27,12 +27,14 @@ interface DiagramProps {
   onClearSelection: () => void;
   onSettingsChange?: (settings: ViewerSettings) => void;
   onTogglePin?: (tableId: string) => void;
+  onDeleteTable?: (tableId: string) => void;
   onStartAddField?: (tableId: string) => void;
+  onNodeDragStart?: () => void;
   onNodeDragStop?: () => void;
 }
 
 export function Diagram(props: DiagramProps) {
-  const { schema, positions, settings, onInspect, onNavigate, onSettingsChange, onTogglePin, onStartAddField } = props;
+  const { schema, positions, settings, onInspect, onNavigate, onSettingsChange, onTogglePin, onDeleteTable, onStartAddField } = props;
 
   const connected = useMemo(() => {
     const map = new Map<string, Set<string>>();
@@ -146,6 +148,7 @@ export function Diagram(props: DiagramProps) {
           selectedField: props.selectedTable === table.id ? props.selectedField : null,
           isPinned,
           onTogglePin,
+          onDeleteTable,
           onStartAddField,
         },
       };
@@ -162,6 +165,7 @@ export function Diagram(props: DiagramProps) {
       highlightedFieldsByTable,
       onInspect,
       onTogglePin,
+      onDeleteTable,
       onStartAddField,
     ]
   );
@@ -234,7 +238,7 @@ export function Diagram(props: DiagramProps) {
 
   return <ReactFlow<TableFlowNode, RelationshipFlowEdge>
     nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-    onNodesChange={onNodesChange} onNodeDragStop={() => props.onNodeDragStop?.()} onInit={props.onInit}
+    onNodesChange={onNodesChange} onNodeDragStart={() => props.onNodeDragStart?.()} onNodeDragStop={() => props.onNodeDragStop?.()} onInit={props.onInit}
     onNodeClick={(_, node) => onInspect(node.id)}
     onEdgeClick={(_, edge) => edge.data && props.onRelationSelect(edge.data.relation.id)}
     onPaneClick={props.onClearSelection}

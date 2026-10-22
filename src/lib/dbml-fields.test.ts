@@ -110,6 +110,30 @@ test("deleteTableFromSchema removes table and clean references", () => {
   assert.ok(!schema.relations.some((r) => r.source.tableId.includes("orders") || r.target.tableId.includes("orders")));
 });
 
+test("deleteTableFromSchema handles tables with headercolor, notes and inline refs", () => {
+  const sampleWithHeaderColor = `
+Table users [headercolor: #3b82f6, note: 'User accounts'] {
+  id integer [pk]
+  name varchar
+}
+
+Table posts [headercolor: #10b981] {
+  id integer [pk]
+  user_id integer [ref: > users.id]
+  title varchar
+}
+
+Ref: posts.id > users.id
+`;
+  const updated = deleteTableFromSchema(sampleWithHeaderColor, "users");
+  const schema = parseDbml(updated);
+  assert.equal(schema.tables.length, 1);
+  assert.equal(schema.tables[0].name, "posts");
+  assert.equal(schema.relations.length, 0);
+  assert.ok(!updated.includes("Table users"));
+  assert.ok(!updated.includes("users.id"));
+});
+
 test("deleteRelationshipFromSchema removes relationship between tables", () => {
   // SAMPLE_SOURCE has orders.customer_id > customers.id
   const updated = deleteRelationshipFromSchema(SAMPLE_SOURCE, "orders", "customer_id", "customers", "id");

@@ -93,8 +93,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const values: any[] = [];
 
     if (source_dbml !== undefined) {
-      if (typeof source_dbml !== "string" || !source_dbml.trim() || source_dbml.trim() === "undefined") {
+      if (typeof source_dbml !== "string" || source_dbml.trim() === "undefined") {
         return NextResponse.json({ error: "Invalid source_dbml content" }, { status: 400 });
+      }
+      if (Buffer.byteLength(source_dbml, "utf8") > 2 * 1024 * 1024) {
+        return NextResponse.json({ error: "DBML source exceeds 2 MB limit" }, { status: 413 });
       }
       updates.push("source_dbml = ?");
       values.push(source_dbml);

@@ -2,7 +2,7 @@
 
 import { memo, useMemo, useState, useRef, useCallback } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { KeyRound, Link2, MessageSquareText, Table2, Pin, PinOff, Plus } from "lucide-react";
+import { KeyRound, Link2, MessageSquareText, Table2, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import { handleId, headerTextColor, getTableVisibleFields, type SchemaTable, type TableDisplayMode } from "@/lib/schema";
 
 export type TableNodeData = {
@@ -15,6 +15,7 @@ export type TableNodeData = {
   selectedField?: string | null;
   isPinned?: boolean;
   onTogglePin?: (tableId: string) => void;
+  onDeleteTable?: (tableId: string) => void;
   onStartAddField?: (tableId: string) => void;
   displayMode?: TableDisplayMode;
 };
@@ -31,6 +32,7 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
     selectedField,
     isPinned,
     onTogglePin,
+    onDeleteTable,
     onStartAddField,
     displayMode = "all",
   } = data;
@@ -91,19 +93,34 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
             <Table2 size={16} aria-hidden="true" />
             <strong title={table.name}>{table.name}</strong>
           </div>
-          {onTogglePin && (
-            <button
-              className={`table-pin-btn nodrag ${isPinned ? "is-pinned" : ""}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onTogglePin(table.id);
-              }}
-              title={isPinned ? "Position is pinned & locked (click to unpin)" : "Pin position & lock table"}
-              aria-label={isPinned ? `Unpin ${table.name}` : `Pin ${table.name}`}
-            >
-              {isPinned ? <PinOff size={13} /> : <Pin size={13} />}
-            </button>
-          )}
+          <div className="table-header-actions nodrag">
+            {onTogglePin && (
+              <button
+                className={`table-pin-btn nodrag ${isPinned ? "is-pinned" : ""}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTogglePin(table.id);
+                }}
+                title={isPinned ? "Position is pinned & locked (click to unpin)" : "Pin position & lock table"}
+                aria-label={isPinned ? `Unpin ${table.name}` : `Pin ${table.name}`}
+              >
+                {isPinned ? <PinOff size={13} /> : <Pin size={13} />}
+              </button>
+            )}
+            {onDeleteTable && (
+              <button
+                className="table-delete-btn nodrag"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteTable(table.id);
+                }}
+                title={`Delete table "${table.name}"`}
+                aria-label={`Delete table ${table.name}`}
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
         </div>
         <div className="table-subtitle">
           <span>{table.schema}</span>
