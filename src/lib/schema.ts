@@ -91,6 +91,10 @@ export interface ViewerSettings {
   showDetails?: boolean;
   tableDisplayMode?: TableDisplayMode;
   hideUnlinked?: boolean;
+  showRemarksColumn?: boolean;
+  remarksTableWidth?: number;
+  remarksColumnWidth?: number;
+  tableRemarksWidths?: Record<string, number>;
 }
 
 export const DEFAULT_SETTINGS: ViewerSettings = {
@@ -103,11 +107,152 @@ export const DEFAULT_SETTINGS: ViewerSettings = {
   showDetails: true,
   tableDisplayMode: "all",
   hideUnlinked: false,
+  showRemarksColumn: false,
+  remarksTableWidth: 490,
+  remarksColumnWidth: 200,
+  tableRemarksWidths: {},
 };
 
 export const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 export const TABLE_WIDTH = 284;
+export const DEFAULT_REMARKS_COL_WIDTH = 200;
+export const EMPTY_REMARKS_COL_WIDTH = 75;
+export const MIN_AUTO_REMARKS_COL_WIDTH = 75;
+export const MAX_AUTO_REMARKS_COL_WIDTH = 340;
+export const MIN_REMARKS_COL_WIDTH = 75;
+export const MAX_REMARKS_COL_WIDTH = 800;
+export const TABLE_WIDTH_WITH_REMARKS = 484;
 export const FIELD_HEIGHT = 32;
+
+export function calculateAutoRemarksWidth(
+  table: SchemaTable,
+  remarks: Record<string, string> = {},
+  visibleFields?: SchemaField[]
+): number {
+  const fields = visibleFields ?? table.fields;
+  if (!fields || fields.length === 0) {
+    return EMPTY_REMARKS_COL_WIDTH;
+  }
+
+  let maxLen = 0;
+  for (const field of fields) {
+    const targetKey = `${table.name}.${field.name}`;
+    const text = (remarks[targetKey] || field.note || "").trim();
+    if (!text) continue;
+    const lines = text.split("\n");
+    for (const line of lines) {
+      const len = line.trim().length;
+      if (len > maxLen) {
+        maxLen = len;
+      }
+    }
+  }
+
+  if (maxLen === 0) {
+    return EMPTY_REMARKS_COL_WIDTH;
+  }
+
+  // 10px sans font (~5.3px per character for uppercase & lowercase mix)
+  // Badge horizontal padding (16px) + border (2px) + column cell margin & resizer room (16px) = 34px
+  const neededWidth = Math.ceil(maxLen * 5.3 + 34);
+  return Math.max(MIN_AUTO_REMARKS_COL_WIDTH, Math.min(MAX_AUTO_REMARKS_COL_WIDTH, neededWidth));
+}
+
+export function calculateTableBaseWidth(
+  table: SchemaTable,
+  visibleFields?: SchemaField[],
+  showDetails: boolean = true
+): number {
+  const fields = visibleFields ?? table.fields;
+  if (!fields || fields.length === 0) {
+    return TABLE_WIDTH;
+  }
+
+  let maxNameLen = 0;
+  for (const f of fields) {
+    if (f.name.length > maxNameLen) {
+      maxNameLen = f.name.length;
+    }
+  }
+
+  const copyBtnSpace = !showDetails ? 22 : 0;
+  const nameWidthNeeded = Math.ceil(maxNameLen * 6.8 + 12 + copyBtnSpace);
+  const totalBaseNeeded = 146 + nameWidthNeeded;
+
+  return Math.max(TABLE_WIDTH, Math.min(380, totalBaseNeeded));
+}
+
+export function resolveRemarksColumnWidth(
+  tableId: string,
+  settings?: {
+    remarksColumnWidth?: number;
+    remarksTableWidth?: number;
+    tableRemarksWidths?: Record<string, number>;
+  },
+  table?: SchemaTable,
+  remarks?: Record<string, string>,
+  visibleFields?: SchemaField[]
+): number {
+  if (table) {
+    const autoWidth = calculateAutoRemarksWidth(table, remarks, visibleFields);
+    const manualWidth = settings?.tableRemarksWidths?.[tableId];
+    if (typeof manualWidth === "number" && manualWidth >= MIN_REMARKS_COL_WIDTH && manualWidth <= MAX_REMARKS_COL_WIDTH) {
+      // If table has no notes in any fields, always use the compact default (80px),
+      // preventing stale manual widths from past test sessions from keeping empty tables wide.
+      if (autoWidth === EMPTY_REMARKS_COL_WIDTH) {
+        return EMPTY_REMARKS_COL_WIDTH;
+      }
+      return Math.max(autoWidth, manualWidth);
+    }
+    return autoWidth;
+  }
+  if (settings?.tableRemarksWidths && typeof settings.tableRemarksWidths[tableId] === "number") {
+    return settings.tableRemarksWidths[tableId];
+  }
+  if (typeof settings?.remarksColumnWidth === "number" && settings.remarksColumnWidth > 0) {
+    if (settings.remarksColumnWidth >= 360 && (settings.remarksColumnWidth === 490 || settings.remarksColumnWidth === 590 || settings.remarksColumnWidth === 690)) {
+      return settings.remarksColumnWidth - TABLE_WIDTH;
+    }
+    return settings.remarksColumnWidth;
+  }
+  if (typeof settings?.remarksTableWidth === "number" && settings.remarksTableWidth >= 360) {
+    return settings.remarksTableWidth - TABLE_WIDTH;
+  }
+  return DEFAULT_REMARKS_COL_WIDTH;
+}
+
+export function getTableWidth(
+  showRemarksColumn = false,
+  remarksColWidth?: number,
+  baseWidth: number = TABLE_WIDTH
+): number {
+  if (!showRemarksColumn) return TABLE_WIDTH;
+  const colWidth = typeof remarksColWidth === "number" && remarksColWidth > 0
+    ? (remarksColWidth >= 360 && (remarksColWidth === 490 || remarksColWidth === 590 || remarksColWidth === 690)
+        ? remarksColWidth - TABLE_WIDTH
+        : remarksColWidth)
+    : DEFAULT_REMARKS_COL_WIDTH;
+  return baseWidth + colWidth;
+}
+
+export function estimateFieldRemarksHeight(
+  remarkText: string,
+  colWidth: number = DEFAULT_REMARKS_COL_WIDTH
+): number {
+  if (!remarkText || !remarkText.trim()) return FIELD_HEIGHT;
+  const usableWidth = Math.max(50, colWidth - 18);
+  const charsPerLine = Math.max(10, Math.floor(usableWidth / 5.8));
+  const paragraphs = remarkText.split("\n");
+  let totalLines = 0;
+  for (const p of paragraphs) {
+    totalLines += Math.max(1, Math.ceil(p.trim().length / charsPerLine));
+  }
+  if (totalLines <= 1) {
+    return FIELD_HEIGHT;
+  }
+  // 12px container padding + 8px badge padding + totalLines * 13.5px line-height + 2px safety
+  return Math.max(FIELD_HEIGHT, Math.ceil(22 + totalLines * 13.5));
+}
 
 export function getTableVisibleFields(
   table: SchemaTable,
@@ -131,14 +276,34 @@ export function tableHeight(
   showNotes = true,
   displayMode: TableDisplayMode = "all",
   foreignKeyFieldNames: string[] = [],
-  connectedFields: string[] = []
+  connectedFields: string[] = [],
+  showRemarksColumn = false,
+  remarksWidth: number = DEFAULT_REMARKS_COL_WIDTH,
+  remarks: Record<string, string> = {}
 ) {
   if (displayMode === "headers") {
     return 62;
   }
   const visible = getTableVisibleFields(table, displayMode, foreignKeyFieldNames, connectedFields);
-  const fieldCount = displayMode === "keys" ? Math.max(1, visible.length) : visible.length;
-  return 62 + fieldCount * FIELD_HEIGHT + (showNotes && table.note && displayMode === "all" ? 48 : 0) + 10;
+  const headerRowHeight = showRemarksColumn && visible.length > 0 ? 22 : 0;
+  
+  let fieldsHeight = 0;
+  if (showRemarksColumn) {
+    if (displayMode === "keys" && visible.length === 0) {
+      fieldsHeight = FIELD_HEIGHT;
+    } else {
+      for (const field of visible) {
+        const targetKey = `${table.name}.${field.name}`;
+        const remarkText = (remarks[targetKey] || field.note || "").trim();
+        fieldsHeight += estimateFieldRemarksHeight(remarkText, remarksWidth);
+      }
+    }
+  } else {
+    const fieldCount = displayMode === "keys" ? Math.max(1, visible.length) : visible.length;
+    fieldsHeight = fieldCount * FIELD_HEIGHT;
+  }
+
+  return 62 + headerRowHeight + fieldsHeight + (showNotes && table.note && displayMode === "all" ? 48 : 0) + 10;
 }
 
 export function getLinkedTableIds(relations: SchemaRelation[]): Set<string> {

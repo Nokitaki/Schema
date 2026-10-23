@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ChevronRight, GitBranch, Plus, Search, Table2, Trash2, X } from "lucide-react";
 import { displayTableName, type DiagramSchema } from "@/lib/schema";
 
@@ -18,18 +18,30 @@ interface ExplorerProps {
   onDeleteTable?: (id: string) => void;
 }
 
-export function Explorer(props: ExplorerProps) {
+export const Explorer = memo(function Explorer(props: ExplorerProps) {
   const [tab, setTab] = useState<"tables" | "relations">("tables");
   const [query, setQuery] = useState("");
   const table = props.schema.tables.find((item) => item.id === props.selectedTable);
   const relation = props.schema.relations.find((item) => item.id === props.selectedRelation);
   const lowerQuery = query.toLowerCase();
-  const matches = props.schema.tables.filter((item) => displayTableName(item).toLowerCase().includes(lowerQuery) || item.fields.some((field) => field.name.toLowerCase().includes(lowerQuery)));
-  const relations = props.schema.relations.filter((item) => {
-    const source = props.schema.tables.find((table) => table.id === item.source.tableId);
-    const target = props.schema.tables.find((table) => table.id === item.target.tableId);
-    return `${source?.name} ${target?.name} ${item.name}`.toLowerCase().includes(lowerQuery);
-  });
+
+  const matches = useMemo(() => {
+    if (!lowerQuery) return props.schema.tables;
+    return props.schema.tables.filter(
+      (item) =>
+        displayTableName(item).toLowerCase().includes(lowerQuery) ||
+        item.fields.some((field) => field.name.toLowerCase().includes(lowerQuery))
+    );
+  }, [props.schema.tables, lowerQuery]);
+
+  const relations = useMemo(() => {
+    if (!lowerQuery) return props.schema.relations;
+    return props.schema.relations.filter((item) => {
+      const source = props.schema.tables.find((table) => table.id === item.source.tableId);
+      const target = props.schema.tables.find((table) => table.id === item.target.tableId);
+      return `${source?.name} ${target?.name} ${item.name}`.toLowerCase().includes(lowerQuery);
+    });
+  }, [props.schema.tables, props.schema.relations, lowerQuery]);
 
   return <aside className="explorer" aria-label="Schema explorer">
     <div className="explorer-heading"><span>EXPLORER</span><button className="icon-button mobile-only" onClick={props.onClose} aria-label="Close explorer"><X size={17} /></button><span className="subtle-badge desktop-only">DBML</span></div>
@@ -97,4 +109,4 @@ export function Explorer(props: ExplorerProps) {
     </div>
     <div className="explorer-bottom"><span className="status-dot" />Your workspace. Your browser.</div>
   </aside>;
-}
+});

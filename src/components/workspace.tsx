@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, CircleHelp, Code2, Eye, EyeOff, FileCode2, FolderOpen, GitBranch, GitPullRequest, LayoutGrid, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal, Table2, Upload, X, Pencil, Lock, Unlock, Pin, PinOff, Link2, Unlink, Layers, KeyRound, Undo2, Redo2, Plus, History, Shuffle, Sparkles, Palette } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, CircleHelp, Code2, Eye, EyeOff, FileCode2, FolderOpen, GitBranch, GitPullRequest, LayoutGrid, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal, Table2, Upload, X, Pencil, Lock, Unlock, Pin, PinOff, Link2, Unlink, Layers, KeyRound, Undo2, Redo2, Plus, History, Shuffle, Sparkles, Palette, MessageSquareText, ChevronsRightLeft } from "lucide-react";
 import { Diagram, motionDuration, type DiagramInstance } from "./diagram";
 import { DetailsCard } from "./details-card";
 import { Explorer } from "./explorer";
@@ -25,7 +25,7 @@ import { ConfirmDialog } from "./confirm-dialog";
 import { layoutSchema } from "@/lib/layout";
 import { SAMPLE_NAME, SAMPLE_SOURCE } from "@/lib/sample";
 import { decodeWorkspace, INITIAL_WORKSPACE, STORAGE_KEY, type SavedWorkspace } from "@/lib/storage";
-import { MAX_SOURCE_BYTES, TABLE_WIDTH, tableHeight, getLinkedTableIds, getTableVisibleFields, DEFAULT_SETTINGS, type DiagramSchema, type ParseError, type ParseResult, type Positions, type ViewerSettings, type TableDisplayMode, type SchemaRelation, type SchemaTable } from "@/lib/schema";
+import { MAX_SOURCE_BYTES, TABLE_WIDTH, DEFAULT_REMARKS_COL_WIDTH, tableHeight, getLinkedTableIds, getTableVisibleFields, DEFAULT_SETTINGS, type DiagramSchema, type ParseError, type ParseResult, type Positions, type ViewerSettings, type TableDisplayMode, type SchemaRelation, type SchemaTable } from "@/lib/schema";
 import { updateTableHeaderColor, parseDbml } from "@/lib/parse-dbml";
 import { addFieldToTable, updateFieldInTable, deleteFieldFromTable, addTableToSchema, deleteTableFromSchema, deleteRelationshipFromSchema, reconnectRelationshipInSchema, type FieldInput, type TableInput } from "@/lib/dbml-fields";
 import { generateRandomizedTableColors, getRandomHeaderColor } from "@/lib/colors";
@@ -91,10 +91,10 @@ export function Workspace() {
   const [isCardFormActive, setIsCardFormActive] = useState(false);
   const [showAddTableModal, setShowAddTableModal] = useState(false);
   const [undoStack, setUndoStack] = useState<
-    Array<{ type?: "source" | "layout"; source?: string; positions?: Positions; description: string }>
+    Array<{ type?: "source" | "layout" | "table_width"; source?: string; positions?: Positions; tableWidth?: number; tableId?: string; description: string }>
   >([]);
   const [redoStack, setRedoStack] = useState<
-    Array<{ type?: "source" | "layout"; source?: string; positions?: Positions; description: string }>
+    Array<{ type?: "source" | "layout" | "table_width"; source?: string; positions?: Positions; tableWidth?: number; tableId?: string; description: string }>
   >([]);
   const [dashboardTab, setDashboardTab] = useState<"schemas" | "prs">(() => {
     if (typeof window !== "undefined") {
@@ -169,7 +169,17 @@ export function Workspace() {
       if (!response.ok) throw new Error("The parser is unavailable. Please try again.");
       const settings = options.settings ?? latestDocument.current.settings;
       const existing = options.positions ?? latestDocument.current.positions;
-      const layout = layoutSchema(result.schema, settings.showNotes, settings.pinnedTables, existing);
+      const layout = layoutSchema(
+        result.schema,
+        settings.showNotes,
+        settings.pinnedTables,
+        existing,
+        settings.showRemarksColumn,
+        settings.remarksColumnWidth ?? settings.remarksTableWidth,
+        settings.tableRemarksWidths,
+        settings.tableDisplayMode ?? "all",
+        remarks
+      );
       const positions = Object.fromEntries(result.schema.tables.map((table) => [table.id, existing[table.id] ?? layout[table.id]]));
       const tablesWithColors = applyPersonalColorsToTables(result.schema.tables, options.name || currentSchema?.id);
       setSchema({ ...result.schema, tables: tablesWithColors });
@@ -455,6 +465,24 @@ export function Workspace() {
           if (stored !== null) saved.settings.hideUnlinked = JSON.parse(stored);
         } catch {}
       }
+      if (typeof saved.settings.showRemarksColumn !== "boolean") {
+        try {
+          const stored = localStorage.getItem("schema:showRemarksColumn");
+          if (stored !== null) saved.settings.showRemarksColumn = JSON.parse(stored);
+        } catch {}
+      }
+      if (typeof saved.settings.remarksColumnWidth !== "number") {
+        try {
+          const stored = localStorage.getItem("schema:remarksColumnWidth");
+          if (stored !== null) saved.settings.remarksColumnWidth = JSON.parse(stored);
+        } catch {}
+      }
+      if (!saved.settings.tableRemarksWidths) {
+        try {
+          const stored = localStorage.getItem("schema:tableRemarksWidths");
+          if (stored !== null) saved.settings.tableRemarksWidths = JSON.parse(stored);
+        } catch {}
+      }
       const hasSavedPositions = Object.keys(saved.positions).length > 0;
       await applySource(saved.appliedSource, {
         positions: saved.positions,
@@ -704,6 +732,81 @@ export function Workspace() {
     });
   }, [persistUserSettingsToDb]);
 
+  const toggleRemarksColumn = useCallback(() => {
+    setDocument((current) => {
+      const next = !current.settings.showRemarksColumn;
+      const nextSettings = { ...current.settings, showRemarksColumn: next };
+      try {
+        localStorage.setItem("schema:showRemarksColumn", JSON.stringify(next));
+      } catch {}
+      persistUserSettingsToDb({ showRemarksColumn: next });
+      setStatus(next ? "Remarks (notes) column visible in tables." : "Remarks (notes) column hidden.");
+      return { ...current, settings: nextSettings };
+    });
+  }, [persistUserSettingsToDb]);
+
+  const preResizeRemarksColWidthRef = useRef<{ tableId: string; width: number } | null>(null);
+
+  const handleResizeRemarksColumn = useCallback((tableId: string, newWidth: number, isFinal = true) => {
+    const currentTableWidths = latestDocument.current.settings.tableRemarksWidths || {};
+    const defaultWidth = latestDocument.current.settings.remarksColumnWidth || DEFAULT_REMARKS_COL_WIDTH;
+    const currentWidth = currentTableWidths[tableId] ?? defaultWidth;
+
+    if (!isFinal) {
+      if (!preResizeRemarksColWidthRef.current || preResizeRemarksColWidthRef.current.tableId !== tableId) {
+        preResizeRemarksColWidthRef.current = { tableId, width: currentWidth };
+      }
+      return;
+    }
+
+    const prevWidth = preResizeRemarksColWidthRef.current?.tableId === tableId
+      ? preResizeRemarksColWidthRef.current.width
+      : currentWidth;
+    preResizeRemarksColWidthRef.current = null;
+
+    const tableName = schema.tables.find((t) => t.id === tableId)?.name || tableId;
+
+    if (prevWidth !== newWidth) {
+      setUndoStack((prev) => [
+        ...prev.slice(-49),
+        {
+          type: "table_width",
+          tableId,
+          tableWidth: prevWidth,
+          description: `Resize remarks column for ${tableName} to ${newWidth}px`,
+        },
+      ]);
+      setRedoStack([]);
+    }
+
+    const nextTableWidths = {
+      ...(latestDocument.current.settings.tableRemarksWidths || {}),
+      [tableId]: newWidth,
+    };
+
+    setDocument((current) => ({
+      ...current,
+      settings: {
+        ...current.settings,
+        tableRemarksWidths: nextTableWidths,
+      },
+    }));
+    latestDocument.current = {
+      ...latestDocument.current,
+      settings: {
+        ...latestDocument.current.settings,
+        tableRemarksWidths: nextTableWidths,
+      },
+    };
+
+    try {
+      localStorage.setItem("schema:tableRemarksWidths", JSON.stringify(nextTableWidths));
+    } catch {}
+
+    persistUserSettingsToDb({ tableRemarksWidths: nextTableWidths });
+    setStatus(`Remarks column for ${tableName} set to ${newWidth}px.`);
+  }, [schema.tables, persistUserSettingsToDb]);
+
   const linkedTableIds = useMemo(() => getLinkedTableIds(schema.relations), [schema.relations]);
   const unlinkedCount = useMemo(() => {
     return schema.tables.filter((t) => !linkedTableIds.has(t.id)).length;
@@ -777,9 +880,9 @@ export function Workspace() {
     preDragPositionsRef.current = { ...latestDocument.current.positions };
   }, []);
 
-  const handleNodeDragStop = useCallback(() => {
+  const handleNodeDragStop = useCallback((newPositions?: Positions) => {
     if (savePositionsTimeout.current) clearTimeout(savePositionsTimeout.current);
-    const currentPos = latestDocument.current.positions;
+    const currentPos = newPositions || latestDocument.current.positions;
     persistPositionsToDb(currentPos);
 
     if (preDragPositionsRef.current) {
@@ -1034,6 +1137,61 @@ export function Workspace() {
 
     setUndoStack(newUndo);
 
+    if (lastEntry.type === "table_width" && lastEntry.tableWidth !== undefined) {
+      const targetTableId = lastEntry.tableId;
+      const currentTableWidths = latestDocument.current.settings.tableRemarksWidths || {};
+      const defaultWidth = latestDocument.current.settings.remarksColumnWidth || DEFAULT_REMARKS_COL_WIDTH;
+      const currentWidth = targetTableId
+        ? (currentTableWidths[targetTableId] ?? defaultWidth)
+        : defaultWidth;
+
+      setRedoStack((prev) => [
+        ...prev,
+        {
+          type: "table_width",
+          tableId: targetTableId,
+          tableWidth: currentWidth,
+          description: lastEntry.description,
+        },
+      ]);
+      const restoredWidth = lastEntry.tableWidth;
+      const updatedWidths = targetTableId
+        ? { ...currentTableWidths, [targetTableId]: restoredWidth }
+        : currentTableWidths;
+
+      setDocument((current) => ({
+        ...current,
+        settings: {
+          ...current.settings,
+          ...(targetTableId
+            ? { tableRemarksWidths: updatedWidths }
+            : { remarksColumnWidth: restoredWidth }),
+        },
+      }));
+      latestDocument.current = {
+        ...latestDocument.current,
+        settings: {
+          ...latestDocument.current.settings,
+          ...(targetTableId
+            ? { tableRemarksWidths: updatedWidths }
+            : { remarksColumnWidth: restoredWidth }),
+        },
+      };
+      if (targetTableId) {
+        try {
+          localStorage.setItem("schema:tableRemarksWidths", JSON.stringify(updatedWidths));
+        } catch {}
+        persistUserSettingsToDb({ tableRemarksWidths: updatedWidths });
+      } else {
+        try {
+          localStorage.setItem("schema:remarksColumnWidth", JSON.stringify(restoredWidth));
+        } catch {}
+        persistUserSettingsToDb({ remarksColumnWidth: restoredWidth });
+      }
+      setStatus(`Undid: ${lastEntry.description}`);
+      return;
+    }
+
     if (lastEntry.type === "layout" && lastEntry.positions) {
       const currentPositions = { ...latestDocument.current.positions };
       setRedoStack((prev) => [
@@ -1082,7 +1240,7 @@ export function Workspace() {
       }
     }
     setStatus(`Undid: ${lastEntry.description}`);
-  }, [undoStack, applySource, currentSchema, persistPositionsToDb, fitDiagram]);
+  }, [undoStack, applySource, currentSchema, persistPositionsToDb, persistUserSettingsToDb, fitDiagram]);
 
   const handleRedo = useCallback(async () => {
     if (redoStack.length === 0) return;
@@ -1090,6 +1248,61 @@ export function Workspace() {
     const newRedo = redoStack.slice(0, -1);
 
     setRedoStack(newRedo);
+
+    if (nextEntry.type === "table_width" && nextEntry.tableWidth !== undefined) {
+      const targetTableId = nextEntry.tableId;
+      const currentTableWidths = latestDocument.current.settings.tableRemarksWidths || {};
+      const defaultWidth = latestDocument.current.settings.remarksColumnWidth || DEFAULT_REMARKS_COL_WIDTH;
+      const currentWidth = targetTableId
+        ? (currentTableWidths[targetTableId] ?? defaultWidth)
+        : defaultWidth;
+
+      setUndoStack((prev) => [
+        ...prev,
+        {
+          type: "table_width",
+          tableId: targetTableId,
+          tableWidth: currentWidth,
+          description: nextEntry.description,
+        },
+      ]);
+      const restoredWidth = nextEntry.tableWidth;
+      const updatedWidths = targetTableId
+        ? { ...currentTableWidths, [targetTableId]: restoredWidth }
+        : currentTableWidths;
+
+      setDocument((current) => ({
+        ...current,
+        settings: {
+          ...current.settings,
+          ...(targetTableId
+            ? { tableRemarksWidths: updatedWidths }
+            : { remarksColumnWidth: restoredWidth }),
+        },
+      }));
+      latestDocument.current = {
+        ...latestDocument.current,
+        settings: {
+          ...latestDocument.current.settings,
+          ...(targetTableId
+            ? { tableRemarksWidths: updatedWidths }
+            : { remarksColumnWidth: restoredWidth }),
+        },
+      };
+      if (targetTableId) {
+        try {
+          localStorage.setItem("schema:tableRemarksWidths", JSON.stringify(updatedWidths));
+        } catch {}
+        persistUserSettingsToDb({ tableRemarksWidths: updatedWidths });
+      } else {
+        try {
+          localStorage.setItem("schema:remarksColumnWidth", JSON.stringify(restoredWidth));
+        } catch {}
+        persistUserSettingsToDb({ remarksColumnWidth: restoredWidth });
+      }
+      setStatus(`Redid: ${nextEntry.description}`);
+      return;
+    }
 
     if (nextEntry.type === "layout" && nextEntry.positions) {
       const currentPositions = { ...latestDocument.current.positions };
@@ -1139,7 +1352,7 @@ export function Workspace() {
       }
     }
     setStatus(`Redid: ${nextEntry.description}`);
-  }, [redoStack, applySource, currentSchema, persistPositionsToDb, fitDiagram]);
+  }, [redoStack, applySource, currentSchema, persistPositionsToDb, persistUserSettingsToDb, fitDiagram]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1875,6 +2088,22 @@ export function Workspace() {
           </span>
         </button>
       );
+      items.push(
+        <button
+          key="remarks-column"
+          className={`button small ${document.settings.showRemarksColumn ? "details-toggle active" : "ghost"}`}
+          onClick={toggleRemarksColumn}
+          aria-pressed={Boolean(document.settings.showRemarksColumn)}
+          title={
+            document.settings.showRemarksColumn
+              ? "Remarks (notes) column visible (click to hide)"
+              : "Show remarks (notes) column in tables"
+          }
+        >
+          <MessageSquareText size={15} />
+          <span className="toolbar-button-label">Remarks</span>
+        </button>
+      );
     }
 
     items.push(
@@ -1900,7 +2129,12 @@ export function Workspace() {
             schema,
             document.settings.showNotes,
             document.settings.pinnedTables,
-            document.positions
+            document.positions,
+            document.settings.showRemarksColumn,
+            document.settings.remarksColumnWidth ?? document.settings.remarksTableWidth,
+            document.settings.tableRemarksWidths,
+            document.settings.tableDisplayMode ?? "all",
+            remarks
           );
           setUndoStack((prev) => [
             ...prev.slice(-49),
@@ -1988,6 +2222,10 @@ export function Workspace() {
     document.settings.pinnedTables,
     document.settings.hideUnlinked,
     document.settings.tableDisplayMode,
+    document.settings.showRemarksColumn,
+    document.settings.remarksColumnWidth,
+    document.settings.tableRemarksWidths,
+    toggleRemarksColumn,
     toggleLockAll,
     toggleHideUnlinked,
     unlinkedCount,
@@ -1998,9 +2236,12 @@ export function Workspace() {
     fitDiagram,
     showEditor,
     dirty,
+    remarks,
     randomizeAllTableColors,
   ]);
 
+  // AI GUARD / DO NOT MODIFY: The right-side toolbar is strictly limited to 4 items per page
+  // to preserve clean layout and prevent toolbar button wrapping/overflow. Do not increase this value.
   const TOOLBAR_PAGE_SIZE = 4;
   const totalToolbarPages = Math.ceil(toolbarRightItems.length / TOOLBAR_PAGE_SIZE);
   const currentToolbarPage = Math.min(toolbarPage, Math.max(0, totalToolbarPages - 1));
@@ -2366,7 +2607,7 @@ export function Workspace() {
                 }
               }} onClose={() => setShowEditor(false)} />}
               <div className="diagram-canvas">
-                <ReactFlowProvider><Diagram schema={schema} positions={document.positions} settings={document.settings} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onPositionsChange={changePositions} onNodeDragStart={handleNodeDragStart} onNodeDragStop={handleNodeDragStop} onInspect={inspect} onRelationSelect={selectRelation} onNavigate={navigate} onInit={initializeDiagram} onClearSelection={clearSelection} onSettingsChange={changeSettings} onTogglePin={togglePinTable} onStartAddField={handleStartAddField} onDeleteTable={handleDeleteTable} /></ReactFlowProvider>
+                <ReactFlowProvider><Diagram schema={schema} positions={document.positions} settings={document.settings} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onPositionsChange={changePositions} onNodeDragStart={handleNodeDragStart} onNodeDragStop={handleNodeDragStop} onInspect={inspect} onRelationSelect={selectRelation} onNavigate={navigate} onInit={initializeDiagram} onClearSelection={clearSelection} onSettingsChange={changeSettings} onTogglePin={togglePinTable} onStartAddField={handleStartAddField} onDeleteTable={handleDeleteTable} onResizeRemarksColumn={handleResizeRemarksColumn} showDetails={showDetails} remarks={remarks} /></ReactFlowProvider>
                 {busy && <div className="canvas-loading"><LoaderCircle size={19} className="spin" />{ready ? "Reading your DBML…" : "Opening your workspace…"}</div>}
                 {!selectedTable && !selectedRelation && (
                   <div className="canvas-legend">

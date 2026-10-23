@@ -2,7 +2,7 @@
 
 import { type RefObject } from "react";
 import { ArrowUpRight, Eye, SlidersHorizontal, X, Layers, Unlink, RotateCcw } from "lucide-react";
-import type { ViewerSettings } from "@/lib/schema";
+import { TABLE_WIDTH, type ViewerSettings } from "@/lib/schema";
 
 export function SettingsDialog({
   dialogRef,
@@ -82,6 +82,40 @@ export function SettingsDialog({
       <label className="toggle-setting"><span><strong>Table note previews</strong><small>Show a short note under each table.</small></span><input type="checkbox" checked={settings.showNotes} onChange={(event) => onChange({ ...settings, showNotes: event.target.checked })} /></label>
       <label className="toggle-setting"><span><strong>Diagram overview</strong><small>Keep the minimap in the corner.</small></span><input type="checkbox" checked={settings.showMinimap} onChange={(event) => onChange({ ...settings, showMinimap: event.target.checked })} /></label>
       <label className="toggle-setting"><span><strong>Table &amp; field details</strong><small>Show the details card when inspecting a table or field.</small></span><input type="checkbox" checked={settings.showDetails ?? true} onChange={(event) => onChange({ ...settings, showDetails: event.target.checked })} /></label>
+      <label className="toggle-setting"><span><strong>Remarks column in tables</strong><small>Display remarks and field notes directly as a column in table diagrams.</small></span><input type="checkbox" checked={settings.showRemarksColumn ?? false} onChange={(event) => onChange({ ...settings, showRemarksColumn: event.target.checked })} /></label>
+      {settings.showRemarksColumn && (
+        <div className="segmented-setting" style={{ marginTop: "-4px", marginBottom: "8px", padding: "10px 12px", background: "#f8faf7", borderRadius: "8px", border: "1px solid #e2ece3" }}>
+          <label style={{ display: "block", marginBottom: "6px" }}>
+            <strong style={{ fontSize: "12px" }}>Remarks table width</strong>
+            <small style={{ display: "block", color: "var(--muted)", fontSize: "11px", marginTop: "2px" }}>
+              Expand table width to fit long field names and remarks comfortably ({settings.remarksTableWidth || 490}px).
+            </small>
+          </label>
+          <div className="segmented-toggle" role="group" aria-label="Remarks table width presets">
+            <button
+              type="button"
+              className={`notation-toggle-btn ${(settings.remarksTableWidth || 490) === 490 ? "active" : ""}`}
+              onClick={() => onChange({ ...settings, remarksTableWidth: 490, remarksColumnWidth: 490 - TABLE_WIDTH })}
+            >
+              Standard (490px)
+            </button>
+            <button
+              type="button"
+              className={`notation-toggle-btn ${settings.remarksTableWidth === 590 ? "active" : ""}`}
+              onClick={() => onChange({ ...settings, remarksTableWidth: 590, remarksColumnWidth: 590 - TABLE_WIDTH })}
+            >
+              Wide (590px)
+            </button>
+            <button
+              type="button"
+              className={`notation-toggle-btn ${settings.remarksTableWidth === 690 ? "active" : ""}`}
+              onClick={() => onChange({ ...settings, remarksTableWidth: 690, remarksColumnWidth: 690 - TABLE_WIDTH })}
+            >
+              Extra Wide (690px)
+            </button>
+          </div>
+        </div>
+      )}
       <label className="toggle-setting"><span><strong>Hide unlinked tables</strong><small>Hide tables that have no connecting relationships.</small></span><input type="checkbox" checked={settings.hideUnlinked ?? false} onChange={(event) => onChange({ ...settings, hideUnlinked: event.target.checked })} /></label>
       <div className="dialog-footer">
         <span style={{ fontSize: "12px", color: "var(--muted)" }}>

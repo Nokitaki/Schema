@@ -53,6 +53,10 @@ export function decodeWorkspace(raw: string | null): SavedWorkspace {
       showDetails: typeof settings?.showDetails === "boolean" ? settings.showDetails : true,
       tableDisplayMode: validDisplayMode,
       hideUnlinked: Boolean(settings?.hideUnlinked),
+      showRemarksColumn: Boolean(settings?.showRemarksColumn),
+      remarksTableWidth: typeof settings?.remarksTableWidth === "number" && settings.remarksTableWidth >= 360 ? settings.remarksTableWidth : undefined,
+      remarksColumnWidth: typeof settings?.remarksColumnWidth === "number" && settings.remarksColumnWidth >= 100 ? settings.remarksColumnWidth : undefined,
+      tableRemarksWidths: settings?.tableRemarksWidths && typeof settings.tableRemarksWidths === "object" ? settings.tableRemarksWidths : undefined,
     },
   };
 }

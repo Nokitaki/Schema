@@ -157,3 +157,84 @@ test("user_preferences: restoring layout positions after undo persists original 
   assert.deepEqual(restoredPrefs.layout_positions["schema-easa"]["CUSTOM_TABLE_2"], { x: 420, y: 680 });
 });
 
+test("user_preferences: persists remarksTableWidth and supports undo/redo state restoration", () => {
+  const user = `user-width-${Date.now()}`;
+  createTestUser(user);
+
+  // Default width when remarks column is active
+  const initialPrefs = getUserPreferences(user);
+  assert.equal(initialPrefs.settings.remarksTableWidth, 490);
+  assert.equal(initialPrefs.settings.remarksColumnWidth, 200);
+
+  // Expand table width to 590px / remarksColumnWidth to 280px
+  upsertUserPreferences(user, {
+    settings: { showRemarksColumn: true, remarksTableWidth: 590, remarksColumnWidth: 280 },
+  });
+  let updatedPrefs = getUserPreferences(user);
+  assert.equal(updatedPrefs.settings.showRemarksColumn, true);
+  assert.equal(updatedPrefs.settings.remarksTableWidth, 590);
+  assert.equal(updatedPrefs.settings.remarksColumnWidth, 280);
+
+  // Expand remarks column width to 350px
+  upsertUserPreferences(user, {
+    settings: { remarksColumnWidth: 350 },
+  });
+  updatedPrefs = getUserPreferences(user);
+  assert.equal(updatedPrefs.settings.remarksColumnWidth, 350);
+
+  // Undo back to 280px
+  upsertUserPreferences(user, {
+    settings: { remarksColumnWidth: 280 },
+  });
+  let undoPrefs = getUserPreferences(user);
+  assert.equal(undoPrefs.settings.remarksColumnWidth, 280);
+
+  // Redo back to 350px
+  upsertUserPreferences(user, {
+    settings: { remarksColumnWidth: 350 },
+  });
+  let redoPrefs = getUserPreferences(user);
+  assert.equal(redoPrefs.settings.remarksColumnWidth, 350);
+});
+
+test("user_preferences: persists per-table tableRemarksWidths independently", () => {
+  const user = `user-table-widths-${Date.now()}`;
+  createTestUser(user);
+
+  // Initial tableRemarksWidths is empty
+  const initialPrefs = getUserPreferences(user);
+  assert.deepEqual(initialPrefs.settings.tableRemarksWidths, {});
+
+  // Resize Table A to 320px
+  upsertUserPreferences(user, {
+    settings: {
+      tableRemarksWidths: { "public::USERS": 320 },
+    },
+  });
+  let prefs = getUserPreferences(user);
+  assert.equal(prefs.settings.tableRemarksWidths["public::USERS"], 320);
+  assert.equal(prefs.settings.tableRemarksWidths["public::ORDERS"], undefined);
+
+  // Resize Table B to 450px while keeping Table A at 320px
+  upsertUserPreferences(user, {
+    settings: {
+      tableRemarksWidths: { ...prefs.settings.tableRemarksWidths, "public::ORDERS": 450 },
+    },
+  });
+  prefs = getUserPreferences(user);
+  assert.equal(prefs.settings.tableRemarksWidths["public::USERS"], 320);
+  assert.equal(prefs.settings.tableRemarksWidths["public::ORDERS"], 450);
+
+  // Undo Table A back to 200px without affecting Table B
+  upsertUserPreferences(user, {
+    settings: {
+      tableRemarksWidths: { ...prefs.settings.tableRemarksWidths, "public::USERS": 200 },
+    },
+  });
+  prefs = getUserPreferences(user);
+  assert.equal(prefs.settings.tableRemarksWidths["public::USERS"], 200);
+  assert.equal(prefs.settings.tableRemarksWidths["public::ORDERS"], 450);
+});
+
+
+

@@ -263,4 +263,139 @@ Table orders {
   assert.equal(custNameField?.notNull, false);
 });
 
+test("layoutSchema with showRemarksColumn handles multi-line remarks without overlapping", () => {
+  const schema = parseDbml(`
+Table users {
+  id int [pk, note: 'Primary unique key identifier for the user record']
+  email varchar [note: 'Contact email address which must be valid RFC compliant and verified']
+  description text [note: 'A very long detailed remark text that will wrap across several lines when rendered inside the remarks column in the diagram card']
+}
+Table profiles {
+  id int [pk]
+  user_id int [note: 'Foreign key reference pointing directly to the users table']
+}
+Table logs {
+  id int [pk]
+  user_id int [note: 'Foreign key to users table with detailed audit tracking history']
+}
+Ref: profiles.user_id > users.id
+Ref: logs.user_id > users.id
+`);
+
+  const remarks = {
+    "users.description": "This is an injected custom remark from the catalog API that is extraordinarily long and describes in full detail the business rules, validation constraints, and workflow lifecycle for user records.",
+  };
+
+  const positions = layoutSchema(
+    schema,
+    true,
+    {},
+    {},
+    true, // showRemarksColumn
+    240,  // remarksColumnWidth
+    { [tableId("public", "users")]: 320 }, // tableRemarksWidths
+    "all",
+    remarks
+  );
+
+  assert.equal(Object.keys(positions).length, 3);
+  for (const pos of Object.values(positions)) {
+    assert.ok(Number.isFinite(pos.x));
+    assert.ok(Number.isFinite(pos.y));
+  }
+
+  // Dependent tables (profiles and logs) are both connected to users.id
+  const profPos = positions[tableId("public", "profiles")];
+  const logsPos = positions[tableId("public", "logs")];
+  const usersPos = positions[tableId("public", "users")];
+
+  // Users is parent (on left in rankdir LR), profiles and logs are children (on right)
+  assert.ok(usersPos.x < profPos.x);
+  assert.ok(usersPos.x < logsPos.x);
+
+  // Profiles and logs are in the same rank and must have adequate vertical clearance
+  const verticalDistance = Math.abs(profPos.y - logsPos.y);
+  assert.ok(verticalDistance >= 80, `Expected vertical clearance between siblings >= 80, got ${verticalDistance}`);
+});
+
+test("calculateAutoRemarksWidth and calculateTableBaseWidth dynamically size columns", () => {
+  const {
+    calculateAutoRemarksWidth,
+    calculateTableBaseWidth,
+    resolveRemarksColumnWidth,
+    EMPTY_REMARKS_COL_WIDTH,
+    TABLE_WIDTH,
+  } = require("./schema");
+
+  const schema = parseDbml(`
+Table no_notes_table {
+  id int [pk]
+  name varchar
+  status varchar
+}
+Table manager_table {
+  DIS_PROJECT_LEAD_ID varchar [note: 'Project Manager']
+  DIS_DESIGN_LEAD_ID varchar [note: 'GDC Manager']
+  DIS_OPERATIONS_OWNER_ID varchar [note: 'Planner']
+  DIS_REGIONAL_MANAGER_ID varchar [note: 'Sales']
+}
+Table long_notes_table {
+  id int [pk]
+  description text [note: 'An extraordinarily long and detailed architectural note that definitely exceeds the maximum automatic column width boundary of 360 pixels']
+}
+`);
+
+  const noNotesTable = schema.tables.find((t) => t.name === "no_notes_table")!;
+  const managerTable = schema.tables.find((t) => t.name === "manager_table")!;
+  const longNotesTable = schema.tables.find((t) => t.name === "long_notes_table")!;
+
+  // 1. Tables without notes default to compact width (75px - "just not too wide")
+  const noNotesWidth = calculateAutoRemarksWidth(noNotesTable);
+  assert.equal(noNotesWidth, EMPTY_REMARKS_COL_WIDTH);
+  assert.equal(noNotesWidth, 75);
+
+  // 2. Tables with notes size according to longest note text ("Project Manager" = 15 chars -> ~114px)
+  const managerNotesWidth = calculateAutoRemarksWidth(managerTable);
+  assert.ok(managerNotesWidth >= 110 && managerNotesWidth <= 125);
+
+  // 3. Very long notes clamp to 340px
+  const longNotesWidth = calculateAutoRemarksWidth(longNotesTable);
+  assert.equal(longNotesWidth, 340);
+
+  // 4. Injected custom remarks from catalog override field.note and size accordingly
+  const injectedWidth = calculateAutoRemarksWidth(noNotesTable, {
+    "no_notes_table.status": "Very long injected custom catalog remark description",
+  });
+  assert.ok(injectedWidth > 150);
+
+  // 5. Dynamic base table width expands for long field names (e.g. DIS_PROJECT_LEAD_ID)
+  const baseNoNotes = calculateTableBaseWidth(noNotesTable);
+  assert.equal(baseNoNotes, TABLE_WIDTH); // Short names stay standard 284px
+
+  const baseManager = calculateTableBaseWidth(managerTable, undefined, false);
+  assert.ok(baseManager > 284, `Expected baseManager > 284, got ${baseManager}`);
+  assert.ok(baseManager <= 380, `Expected baseManager <= 380, got ${baseManager}`);
+
+  // 6. Manual user resize overrides automatic calculation for tables with notes
+  const manualSettings = {
+    tableRemarksWidths: {
+      [managerTable.id]: 222,
+    },
+  };
+  const resolvedManual = resolveRemarksColumnWidth(managerTable.id, manualSettings, managerTable);
+  assert.equal(resolvedManual, 222);
+
+  const resolvedAuto = resolveRemarksColumnWidth(managerTable.id, {}, managerTable);
+  assert.equal(resolvedAuto, managerNotesWidth);
+
+  // 7. Stale manual widths for empty tables are ignored and return compact 75px
+  const resolvedEmptyStale = resolveRemarksColumnWidth(
+    noNotesTable.id,
+    { tableRemarksWidths: { [noNotesTable.id]: 280 } },
+    noNotesTable
+  );
+  assert.equal(resolvedEmptyStale, 75);
+});
+
+
 

@@ -1,9 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, ConnectionMode, MiniMap, ReactFlow, useReactFlow, useViewport, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
 import { Focus, Minus, Plus, Scan, Table2 } from "lucide-react";
-import { handleId, TABLE_WIDTH, displayTableName, resolveCardinalityType, getLinkedTableIds, isFieldForeignKey, type DiagramSchema, type Positions, type ViewerSettings, type SchemaTable } from "@/lib/schema";
+import {
+  handleId,
+  TABLE_WIDTH,
+  getTableWidth,
+  resolveRemarksColumnWidth,
+  calculateTableBaseWidth,
+  getTableVisibleFields,
+  displayTableName,
+  resolveCardinalityType,
+  getLinkedTableIds,
+  isFieldForeignKey,
+  type DiagramSchema,
+  type Positions,
+  type ViewerSettings,
+  type SchemaTable,
+} from "@/lib/schema";
 import { TableNode, type TableFlowNode } from "./table-node";
 import { RelationshipEdge, type RelationshipFlowEdge } from "./relationship-edge";
 
@@ -12,7 +27,7 @@ const edgeTypes = { relationship: RelationshipEdge };
 export type DiagramInstance = ReactFlowInstance<TableFlowNode, RelationshipFlowEdge>;
 export const motionDuration = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 420;
 
-interface DiagramProps {
+export interface DiagramProps {
   schema: DiagramSchema;
   positions: Positions;
   settings: ViewerSettings;
@@ -30,18 +45,36 @@ interface DiagramProps {
   onDeleteTable?: (tableId: string) => void;
   onStartAddField?: (tableId: string) => void;
   onNodeDragStart?: () => void;
-  onNodeDragStop?: () => void;
+  onNodeDragStop?: (positions?: Positions) => void;
+  remarks?: Record<string, string>;
+  onResizeRemarksColumn?: (tableId: string, width: number, isFinal?: boolean) => void;
+  showDetails?: boolean;
+}
+
+const EMPTY_STRING_ARRAY: string[] = [];
+
+function areStringArraysEqual(a: string[], b: string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 export function Diagram(props: DiagramProps) {
-  const { schema, positions, settings, onInspect, onNavigate, onSettingsChange, onTogglePin, onDeleteTable, onStartAddField } = props;
+  const { schema, positions, settings, onInspect, onNavigate, onSettingsChange, onTogglePin, onDeleteTable, onStartAddField, onResizeRemarksColumn, showDetails = true, remarks = {} } = props;
 
-  const connected = useMemo(() => {
-    const map = new Map<string, Set<string>>();
+  const connectedFieldsMap = useMemo(() => {
+    const map = new Map<string, string[]>();
     for (const relation of schema.relations) {
       for (const endpoint of [relation.source, relation.target]) {
-        const fields = map.get(endpoint.tableId) ?? new Set<string>();
-        endpoint.fieldNames.forEach((field) => fields.add(field));
+        const fields = map.get(endpoint.tableId) ?? [];
+        for (const field of endpoint.fieldNames) {
+          if (!fields.includes(field)) {
+            fields.push(field);
+          }
+        }
         map.set(endpoint.tableId, fields);
       }
     }
@@ -127,25 +160,103 @@ export function Diagram(props: DiagramProps) {
   const createTableNode = useCallback(
     (table: SchemaTable, existing?: TableFlowNode): TableFlowNode => {
       const isPinned = Boolean(settings.pinnedTables?.[table.id]);
+      const isSelected = table.id === props.selectedTable;
+      const targetSelectedField = isSelected ? props.selectedField : null;
+      const tableConnected = connectedFieldsMap.get(table.id) ?? EMPTY_STRING_ARRAY;
+      const tableFks = foreignKeyFieldNames.get(table.id) ?? EMPTY_STRING_ARRAY;
+      const tableHighlighted = highlightedFieldsByTable.get(table.id) ?? EMPTY_STRING_ARRAY;
+      const targetPos = positions[table.id] ?? existing?.position ?? { x: 0, y: 0 };
+
+      if (existing) {
+        const prevData = existing.data;
+        const posSame = existing.position.x === targetPos.x && existing.position.y === targetPos.y;
+        const selectedSame = existing.selected === isSelected;
+        const selectedFieldSame = prevData.selectedField === targetSelectedField;
+        const pinnedSame = prevData.isPinned === isPinned && existing.draggable === !isPinned;
+        const tableSame = prevData.table === table;
+        const notesSame = prevData.showNotes === settings.showNotes;
+        const displayModeSame = prevData.displayMode === (settings.tableDisplayMode ?? "all");
+        const detailsSame = prevData.showDetails === showDetails;
+        const remarksSame = prevData.remarks === props.remarks;
+        const remarksColSame = prevData.showRemarksColumn === Boolean(settings.showRemarksColumn);
+        const connectedSame = prevData.connectedFields === tableConnected;
+        const fksSame = prevData.foreignKeyFieldNames === tableFks;
+        const callbacksSame =
+          prevData.onInspect === onInspect &&
+          prevData.onResizeRemarksColumn === onResizeRemarksColumn &&
+          prevData.onTogglePin === onTogglePin &&
+          prevData.onDeleteTable === onDeleteTable &&
+          prevData.onStartAddField === onStartAddField;
+
+        const prevHighlighted = prevData.highlightedFieldNames ?? EMPTY_STRING_ARRAY;
+        const highlightedSame = areStringArraysEqual(prevHighlighted, tableHighlighted);
+
+        if (
+          posSame &&
+          selectedSame &&
+          selectedFieldSame &&
+          pinnedSame &&
+          tableSame &&
+          notesSame &&
+          displayModeSame &&
+          detailsSame &&
+          remarksSame &&
+          remarksColSame &&
+          connectedSame &&
+          fksSame &&
+          callbacksSame &&
+          highlightedSame
+        ) {
+          const tableColWidth = resolveRemarksColumnWidth(
+            table.id,
+            settings,
+            table,
+            props.remarks
+          );
+          if (prevData.remarksColumnWidth === tableColWidth) {
+            return existing;
+          }
+        }
+      }
+
+      const tableVisibleFields = getTableVisibleFields(
+        table,
+        settings.tableDisplayMode ?? "all",
+        tableFks,
+        tableConnected
+      );
+      const tableColWidth = resolveRemarksColumnWidth(
+        table.id,
+        settings,
+        table,
+        props.remarks,
+        tableVisibleFields
+      );
+      const baseWidth = calculateTableBaseWidth(table, tableVisibleFields, showDetails);
+      const nodeWidth = getTableWidth(settings.showRemarksColumn, tableColWidth, baseWidth);
       return {
         id: table.id,
         type: "table" as const,
-        position: positions[table.id] ?? existing?.position ?? { x: 0, y: 0 },
-        selected: table.id === props.selectedTable,
+        position: targetPos,
+        selected: isSelected,
         draggable: !isPinned,
         dragHandle: isPinned ? undefined : ".table-card-header",
         ariaLabel: `${displayTableName(table)} table, ${table.fields.length} fields`,
-        style: { width: TABLE_WIDTH },
-        measured: existing?.measured,
+        style: { width: nodeWidth },
         data: {
           table,
-          connectedFields: [...(connected.get(table.id) ?? [])],
-          foreignKeyFieldNames: foreignKeyFieldNames.get(table.id) ?? [],
-          highlightedFieldNames: highlightedFieldsByTable.get(table.id) ?? [],
+          connectedFields: tableConnected,
+          foreignKeyFieldNames: tableFks,
+          highlightedFieldNames: tableHighlighted,
           showNotes: settings.showNotes,
+          showRemarksColumn: Boolean(settings.showRemarksColumn),
+          remarksColumnWidth: tableColWidth,
+          onResizeRemarksColumn,
+          showDetails,
+          remarks: props.remarks,
           displayMode: settings.tableDisplayMode ?? "all",
           onInspect,
-          selectedField: props.selectedTable === table.id ? props.selectedField : null,
+          selectedField: targetSelectedField,
           isPinned,
           onTogglePin,
           onDeleteTable,
@@ -154,13 +265,14 @@ export function Diagram(props: DiagramProps) {
       };
     },
     [
-      settings.pinnedTables,
-      settings.showNotes,
-      settings.tableDisplayMode,
+      settings,
+      onResizeRemarksColumn,
+      showDetails,
+      props.remarks,
       positions,
       props.selectedTable,
       props.selectedField,
-      connected,
+      connectedFieldsMap,
       foreignKeyFieldNames,
       highlightedFieldsByTable,
       onInspect,
@@ -170,14 +282,45 @@ export function Diagram(props: DiagramProps) {
     ]
   );
 
+  const isDraggingRef = useRef(false);
+  const currentPositionsRef = useRef<Positions>({ ...positions });
+
+  useEffect(() => {
+    currentPositionsRef.current = { ...positions };
+  }, [positions]);
+
   const [nodes, setNodes] = useState<TableFlowNode[]>(() =>
     visibleTables.map((table) => createTableNode(table))
   );
 
+  const [lastSyncedFn, setLastSyncedFn] = useState(() => createTableNode);
+  const [lastVisibleTables, setLastVisibleTables] = useState(() => visibleTables);
+
+  // Synchronously update nodes during render when dependencies change (so highlights and selections
+  // are visible in the very first paint, without waiting for an asynchronous useEffect).
+  if (
+    !isDraggingRef.current &&
+    (lastSyncedFn !== createTableNode || lastVisibleTables !== visibleTables)
+  ) {
+    setLastSyncedFn(() => createTableNode);
+    setLastVisibleTables(visibleTables);
+    const currentMap = new Map(nodes.map((n) => [n.id, n]));
+    const nextNodes = visibleTables.map((table) => createTableNode(table, currentMap.get(table.id)));
+    const hasChanges =
+      nextNodes.length !== nodes.length || nextNodes.some((n, i) => n !== nodes[i]);
+    if (hasChanges) {
+      setNodes(nextNodes);
+    }
+  }
+
   useEffect(() => {
+    if (isDraggingRef.current) return;
     setNodes((currentNodes) => {
       const currentMap = new Map(currentNodes.map((n) => [n.id, n]));
-      return visibleTables.map((table) => createTableNode(table, currentMap.get(table.id)));
+      const nextNodes = visibleTables.map((table) => createTableNode(table, currentMap.get(table.id)));
+      const hasChanges =
+        nextNodes.length !== currentNodes.length || nextNodes.some((n, i) => n !== currentNodes[i]);
+      return hasChanges ? nextNodes : currentNodes;
     });
   }, [visibleTables, createTableNode]);
 
@@ -228,17 +371,45 @@ export function Diagram(props: DiagramProps) {
 
   const onNodesChange = useCallback((changes: NodeChange<TableFlowNode>[]) => {
     setNodes((nds) => applyNodeChanges(changes, nds));
-    const next = { ...positions };
-    let changed = false;
+
+    let hasNonDragPositionChange = false;
     for (const change of changes) {
-      if (change.type === "position" && change.position) { next[change.id] = change.position; changed = true; }
+      if (change.type === "position" && change.position) {
+        currentPositionsRef.current[change.id] = change.position;
+        if (change.dragging === false && !isDraggingRef.current) {
+          hasNonDragPositionChange = true;
+        }
+      }
     }
-    if (changed) props.onPositionsChange(next);
-  }, [positions, props]);
+    if (hasNonDragPositionChange) {
+      props.onPositionsChange({ ...currentPositionsRef.current });
+    }
+  }, [props]);
+
+  const handleNodeDragStart = useCallback(() => {
+    isDraggingRef.current = true;
+    props.onNodeDragStart?.();
+  }, [props]);
+
+  const handleNodeDragStop = useCallback((_: any, node: TableFlowNode, draggedNodes?: TableFlowNode[]) => {
+    isDraggingRef.current = false;
+    if (Array.isArray(draggedNodes) && draggedNodes.length > 0) {
+      for (const n of draggedNodes) {
+        if (n && n.position) {
+          currentPositionsRef.current[n.id] = n.position;
+        }
+      }
+    } else if (node && node.position) {
+      currentPositionsRef.current[node.id] = node.position;
+    }
+    const finalPositions = { ...currentPositionsRef.current };
+    props.onPositionsChange(finalPositions);
+    props.onNodeDragStop?.(finalPositions);
+  }, [props]);
 
   return <ReactFlow<TableFlowNode, RelationshipFlowEdge>
     nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-    onNodesChange={onNodesChange} onNodeDragStart={() => props.onNodeDragStart?.()} onNodeDragStop={() => props.onNodeDragStop?.()} onInit={props.onInit}
+    onNodesChange={onNodesChange} onNodeDragStart={handleNodeDragStart} onNodeDragStop={handleNodeDragStop} onInit={props.onInit}
     onNodeClick={(_, node) => onInspect(node.id)}
     onEdgeClick={(_, edge) => edge.data && props.onRelationSelect(edge.data.relation.id)}
     onPaneClick={props.onClearSelection}
