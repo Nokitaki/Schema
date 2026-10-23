@@ -195,6 +195,36 @@ export function initDb() {
     console.error("Migration error on users:", e);
   }
 
+  // Migrate pull_requests table if approver_id still has NOT NULL constraint from an earlier schema version
+  try {
+    const prCols = db.prepare("PRAGMA table_info(pull_requests)").all() as any[];
+    const approverCol = prCols.find((c) => c.name === "approver_id");
+    if (approverCol && approverCol.notnull === 1) {
+      db.exec(`
+        PRAGMA foreign_keys = OFF;
+        CREATE TABLE pull_requests_migration (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          description TEXT,
+          source_schema_id TEXT NOT NULL REFERENCES schemas(id) ON DELETE CASCADE,
+          target_schema_id TEXT NOT NULL REFERENCES schemas(id) ON DELETE CASCADE,
+          creator_id TEXT NOT NULL REFERENCES users(id),
+          approver_id TEXT REFERENCES users(id),
+          status TEXT NOT NULL DEFAULT 'open',
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          reviewed_at DATETIME
+        );
+        INSERT INTO pull_requests_migration (id, title, description, source_schema_id, target_schema_id, creator_id, approver_id, status, created_at, reviewed_at)
+        SELECT id, title, description, source_schema_id, target_schema_id, creator_id, approver_id, status, created_at, reviewed_at FROM pull_requests;
+        DROP TABLE pull_requests;
+        ALTER TABLE pull_requests_migration RENAME TO pull_requests;
+        PRAGMA foreign_keys = ON;
+      `);
+    }
+  } catch (e) {
+    console.error("Migration error on pull_requests:", e);
+  }
+
   // Seed Users
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
   if (userCount.count === 0) {

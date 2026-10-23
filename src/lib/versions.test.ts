@@ -68,3 +68,51 @@ test("schemas and schema_versions support blank/empty source_dbml", () => {
   // Cleanup
   db.prepare("DELETE FROM schemas WHERE id = ?").run(testSchemaId);
 });
+
+test("pull_requests table allows null approver_id and supports proposal and sync PRs", () => {
+  initDb();
+
+  // 1. Verify PRAGMA table_info confirms approver_id has notnull === 0
+  const cols = db.prepare("PRAGMA table_info(pull_requests)").all() as any[];
+  const approverCol = cols.find((c) => c.name === "approver_id");
+  assert.ok(approverCol, "approver_id column should exist");
+  assert.equal(approverCol.notnull, 0, "approver_id column must be nullable (notnull: 0)");
+
+  const testSchemaA = "test-pr-schema-a-" + Date.now();
+  const testSchemaB = "test-pr-schema-b-" + Date.now();
+  db.prepare(`
+    INSERT INTO schemas (id, name, source_dbml, owner_id)
+    VALUES (?, ?, ?, ?)
+  `).run(testSchemaA, "Source Schema", "Table users { id int }", "user-1");
+  db.prepare(`
+    INSERT INTO schemas (id, name, source_dbml, owner_id)
+    VALUES (?, ?, ?, ?)
+  `).run(testSchemaB, "Target Schema", "Table users { id int }", "user-1");
+
+  // 2. PR with an approver (standard proposal)
+  const prWithApproverId = `test-pr-app-${Date.now()}`;
+  db.prepare(`
+    INSERT INTO pull_requests (id, title, description, source_schema_id, target_schema_id, creator_id, approver_id, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(prWithApproverId, "Propose change with approver", "Test desc", testSchemaA, testSchemaB, "user-1", "user-2", "open");
+
+  const rowWithApp = db.prepare("SELECT * FROM pull_requests WHERE id = ?").get(prWithApproverId) as any;
+  assert.equal(rowWithApp.approver_id, "user-2");
+  assert.equal(rowWithApp.status, "open");
+
+  // 3. PR with null approver (upstream self-sync)
+  const prWithNullApproverId = `test-pr-null-${Date.now()}`;
+  db.prepare(`
+    INSERT INTO pull_requests (id, title, description, source_schema_id, target_schema_id, creator_id, approver_id, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(prWithNullApproverId, "Sync upstream without approver", "Self sync", testSchemaA, testSchemaB, "user-1", null, "approved");
+
+  const rowWithNull = db.prepare("SELECT * FROM pull_requests WHERE id = ?").get(prWithNullApproverId) as any;
+  assert.equal(rowWithNull.approver_id, null);
+  assert.equal(rowWithNull.status, "approved");
+
+  // Cleanup
+  db.prepare("DELETE FROM pull_requests WHERE id IN (?, ?)").run(prWithApproverId, prWithNullApproverId);
+  db.prepare("DELETE FROM schemas WHERE id IN (?, ?)").run(testSchemaA, testSchemaB);
+});
+

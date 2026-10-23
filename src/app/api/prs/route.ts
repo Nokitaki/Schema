@@ -67,12 +67,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Source or Target schema not found" }, { status: 404 });
     }
 
-    const isSyncUpstream = targetSchema.owner_id === userId;
+    const isTargetFork = targetSchema.forked_from_id !== null && targetSchema.forked_from_id !== undefined;
+    const isSyncUpstream = !approverId && targetSchema.owner_id === userId && isTargetFork;
     if (!isSyncUpstream && !approverId) {
       return NextResponse.json({ error: "Approver is required" }, { status: 400 });
     }
 
-    const effectiveApproverId = isSyncUpstream ? null : approverId;
+    const effectiveApproverId = approverId || (isSyncUpstream ? userId : null);
     if (!isSyncUpstream && effectiveApproverId) {
       const approver = db.prepare("SELECT id FROM users WHERE id = ?").get(effectiveApproverId);
       if (!approver) {
