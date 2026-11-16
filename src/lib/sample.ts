@@ -74,3 +74,21 @@ Table addresses [headercolor: #c9d8b5] {
   Note: 'Saved shipping destinations. A customer can have more than one address.'
 }
 `;
+
+export const STARTER_SOURCE = `// Personal Local Schema (Private · Not Shared)
+// Add tables via the Explorer (+ button) or edit DBML directly.
+
+Table items [headercolor: #b9ddd1] {
+  id uuid [pk, note: 'Primary identifier']
+  name varchar(120) [not null]
+  status varchar(40) [not null, default: 'active']
+  created_at timestamp [default: \`now()\`]
+
+  Note: 'Starter table for your personal schema.'
+}
+`;
+
+export const BLANK_SOURCE = `// Personal Local Schema (Private · Not Shared)
+// Click "+ New Table" in the left Explorer or write DBML in the editor to start modeling.
+`;
+

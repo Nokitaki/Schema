@@ -1339,13 +1339,15 @@ code { font-family: var(--font-mono); }
 .table-add-field-zone {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 180ms cubic-bezier(0.16, 1, 0.3, 1) 80ms,
-              margin 180ms ease 80ms,
-              opacity 140ms ease 80ms;
+  transition: grid-template-rows 150ms cubic-bezier(0.16, 1, 0.3, 1),
+              padding 150ms cubic-bezier(0.16, 1, 0.3, 1),
+              opacity 120ms ease;
   overflow: hidden;
-  margin: 0 8px;
+  padding: 0 8px;
+  margin: 0;
   opacity: 0;
   pointer-events: none;
+  will-change: grid-template-rows, opacity;
 }
 
 .table-add-field-zone-inner {
@@ -1380,20 +1382,31 @@ code { font-family: var(--font-mono); }
 }
 
 .table-add-field-action:active {
-  transform: scale(0.99);
+  transform: scale(0.98);
 }
 
-/* Dynamically expand and make space when expanded via state, hovered, focused, or empty */
+/* Dynamically expand and make space when table card or fields are hovered, focused, or empty */
 .table-add-field-zone.is-expanded,
 .table-add-field-zone.is-empty-table,
-.field-row.is-last-field:hover ~ .table-add-field-zone,
+.table-card:hover .table-add-field-zone,
+.table-fields:hover .table-add-field-zone,
 .table-add-field-zone:hover,
-.table-fields:has(.field-row.is-last-field:hover) .table-add-field-zone,
 .table-add-field-zone:focus-within {
   grid-template-rows: 1fr;
-  margin: 4px 8px 6px;
+  padding: 4px 8px 6px;
   opacity: 1;
   pointer-events: auto;
+}
+
+/* Deactivate and completely suppress add new field when table note editing is active */
+.table-card.is-editing-table-note .table-add-field-zone {
+  display: none !important;
+  grid-template-rows: 0fr !important;
+  padding: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  height: 0 !important;
+  margin: 0 !important;
 }
 
 .detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); margin-top: 8px; }
@@ -1669,16 +1682,71 @@ h1 { font-size: 26px; font-weight: 550; line-height: 1.2; letter-spacing: -.9px;
 .inline-copy-btn.copied { opacity: 1; color: #16a34a !important; }
 .field-type { font: 9px var(--font-mono); color: #748576; margin-left: auto; max-width: 105px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
 .table-card.show-remarks .field-type { margin-left: 0; margin-top: 0; width: 85px; min-width: 85px; max-width: 85px; text-align: right; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.field-remark-col { margin-left: 0; overflow: hidden; box-sizing: border-box; display: inline-flex; align-items: center; flex-shrink: 0; padding: 0 4px; }
+.field-remark-col { margin-left: 0; overflow: visible; box-sizing: border-box; display: inline-flex; align-items: center; flex-shrink: 0; padding: 0 4px; position: relative; }
+.field-remark-col.is-editable { cursor: pointer; }
 .remark-badge, .field-remark-col.has-remark { display: inline-flex; align-items: center; width: fit-content; max-width: 100%; padding: 3px 8px; background: #f1f6f1; border-radius: 4px; border: 1px solid #e1ebe2; font-family: var(--font-sans, system-ui); font-size: 10px; line-height: 1.35; color: #4b6354; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; transition: background-color 0.12s ease, border-color 0.12s ease; }
+.remark-badge.has-inline-edit { cursor: pointer; position: relative; }
+.remark-badge.has-inline-edit .remark-badge-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remark-badge.has-inline-edit .remark-edit-icon { opacity: 0; margin-left: 4px; flex-shrink: 0; color: var(--accent, #286b54); transition: opacity 0.12s ease; }
+.field-content:hover .remark-badge.has-inline-edit .remark-edit-icon,
+.remark-badge.has-inline-edit:hover .remark-edit-icon { opacity: 1; }
+
 .empty-remark, .field-remark-col.empty-remark { background: transparent; border-color: transparent; color: #b0c0b5; font-size: 10px; text-align: center; width: 100%; display: block; }
+.empty-remark.has-inline-edit { cursor: pointer; position: relative; }
+.empty-remark .add-note-hint { display: none; align-items: center; justify-content: center; gap: 3px; font-size: 9px; font-weight: 600; color: var(--accent, #286b54); background: #edf6f0; padding: 2px 6px; border-radius: 3px; border: 1px dashed #b7d6c3; line-height: 1.2; }
+.field-content:hover .empty-remark.has-inline-edit .empty-dash { display: none; }
+.field-content:hover .empty-remark.has-inline-edit .add-note-hint { display: inline-flex; }
+
 .field-content:hover .remark-badge, .field-content:hover .field-remark-col.has-remark { background: #e5efe6; border-color: #cbdcd0; color: #1f3d2f; }
 .field-content.is-selected-field .remark-badge, .field-content.is-selected-field .field-remark-col.has-remark { background: #e1efe3; border-color: #b2d6bb; color: #1b4d32; }
+
+/* Inline Field Note Editor Input */
+.inline-note-editor { display: inline-flex; align-items: center; gap: 4px; width: 100%; height: 24px; padding: 0 4px; background: #ffffff; border: 1.5px solid var(--accent, #286b54); border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14); z-index: 10; position: relative; box-sizing: border-box; }
+.inline-note-input { border: none; outline: none; background: transparent; font-family: inherit; font-size: 10px; color: var(--text, #1a2e23); width: 100%; min-width: 60px; padding: 0 3px; }
+.inline-note-input::placeholder { color: #9ba694; }
+.inline-note-btn { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border: none; border-radius: 3px; cursor: pointer; padding: 0; flex-shrink: 0; transition: transform 0.1s ease, background 0.1s ease; }
+.inline-note-btn.save { background: var(--accent, #286b54); color: #ffffff; }
+.inline-note-btn.save:hover { background: var(--accent-hover, #1d5240); transform: scale(1.08); }
+.inline-note-btn.cancel { background: transparent; color: #7b8774; }
+.inline-note-btn.cancel:hover { background: #fee2e2; color: #dc2626; transform: scale(1.08); }
+
+/* Field Note Icon and Hover Add Button when Remarks Col is hidden */
 .field-note-icon { color: #97a48f; width: 11px; flex-shrink: 0; }
-.table-note { display: flex; align-items: flex-start; gap: 7px; padding: 10px 13px; border: 0; border-top: 1px solid #ecf0e8; background: #fafbf8; width: 100%; height: 48px; border-radius: 0 0 7px 7px; color: #7b8774; text-align: left; }
+.field-note-icon-btn { display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; cursor: pointer; padding: 2px; border-radius: 3px; color: var(--accent, #286b54); margin-left: auto; transition: transform 0.1s ease, color 0.1s ease; }
+.field-note-icon-btn:hover { transform: scale(1.15); background: #edf6f0; }
+.field-add-note-hover-btn { display: none; align-items: center; justify-content: center; border: none; background: transparent; cursor: pointer; padding: 2px 4px; border-radius: 3px; color: #8fa093; margin-left: auto; transition: color 0.1s ease, background 0.1s ease; }
+.field-content:hover .field-add-note-hover-btn { display: inline-flex; }
+.field-add-note-hover-btn:hover { color: var(--accent, #286b54); background: #edf6f0; }
+
+/* Popover Note Editor when Remarks Column is hidden */
+.inline-note-popover { position: absolute; right: 8px; display: inline-flex; align-items: center; gap: 4px; min-width: 160px; max-width: 520px; width: max-content; height: 26px; padding: 0 6px; background: #ffffff; border: 1.5px solid var(--accent, #286b54); border-radius: 4px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16); z-index: 20; }
+.inline-note-popover-input { border: none; outline: none; background: transparent; font-family: inherit; font-size: 11px; color: var(--text, #1a2e23); width: 100%; min-width: 110px; padding: 0; }
+
+/* Table Card Header Note Action */
+.table-note-trigger-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: none; background: transparent; border-radius: 4px; color: inherit; opacity: 0.75; cursor: pointer; transition: opacity 0.12s ease, background 0.12s ease, transform 0.1s ease; }
+.table-note-trigger-btn:hover { opacity: 1; background: rgba(0, 0, 0, 0.12); transform: scale(1.08); }
+.table-note-trigger-btn.has-note { opacity: 1; color: #16a34a !important; }
+
+/* Table Card Note (Below Subtitle) */
+.table-note { display: flex; align-items: flex-start; gap: 7px; padding: 7px 12px; border: 0; border-bottom: 1px solid #ecf0e8; background: #fafbf8; width: 100%; min-height: 32px; height: auto; border-radius: 0; color: #7b8774; text-align: left; cursor: pointer; transition: background 0.12s ease; }
 .table-note svg { margin-top: 1px; flex-shrink: 0; }
-.table-note span { font-size: 9px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.table-note .table-note-text { font-size: 9px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex: 1 1 auto; word-break: break-word; white-space: pre-wrap; }
+.table-note-edit-icon { opacity: 0; margin-left: auto; color: var(--accent, #286b54); transition: opacity 0.12s ease; flex-shrink: 0; }
 .table-note:hover { background: #f0f4ec; color: var(--accent); }
+.table-note:hover .table-note-text { -webkit-line-clamp: unset; display: block; }
+.table-note:hover .table-note-edit-icon { opacity: 1; }
+
+/* Table Inline Note Editor (Below Subtitle) */
+.table-inline-note-editor { padding: 8px 10px; background: #f7faf7; border: 0; border-bottom: 1px solid #e2ebe3; display: flex; flex-direction: column; gap: 6px; border-radius: 0; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.02); animation: tableNoteEditorIn 120ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes tableNoteEditorIn { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: translateY(0); } }
+.table-inline-note-header { display: flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 600; color: var(--accent, #286b54); text-transform: uppercase; letter-spacing: 0.04em; }
+.table-inline-note-textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 10px; line-height: 1.4; font-family: inherit; color: var(--text, #1a2e23); border: 1px solid var(--accent, #286b54); border-radius: 4px; background: #ffffff; resize: vertical; outline: none; min-height: 42px; }
+.table-inline-note-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.table-inline-note-btn { border: 1px solid var(--border, #d1ddd3); border-radius: 4px; padding: 3px 8px; font-size: 10px; font-weight: 500; cursor: pointer; background: #ffffff; color: var(--text, #1a2e23); transition: background 0.1s ease, transform 0.08s ease; }
+.table-inline-note-btn:active { transform: scale(0.96); }
+.table-inline-note-btn.save { background: var(--accent, #286b54); border-color: var(--accent, #286b54); color: #ffffff; font-weight: 600; }
+.table-inline-note-btn.save:hover { background: var(--accent-hover, #1d5240); }
+.table-inline-note-btn.cancel:hover { background: #f3f4f6; }
 .react-flow__handle { width: 5px; height: 5px; min-width: 5px; min-height: 5px; border: 1px solid white; background: #8ba296; pointer-events: none; }
 .table-card.show-remarks .react-flow__handle { top: 16px; }
 .react-flow__handle-left { left: -1px; }

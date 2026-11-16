@@ -17,7 +17,10 @@ import {
   Clock,
   User,
   Plus,
-  LoaderCircle
+  LoaderCircle,
+  Upload,
+  Sparkles,
+  FileCode2
 } from "lucide-react";
 import { ReviewPRDialog } from "./review-pr-dialog";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -108,6 +111,18 @@ export function Dashboard({
   const [isDeleting, setIsDeleting] = useState(false);
   const [schemaToRename, setSchemaToRename] = useState<SchemaData | null>(null);
   const [renameInput, setRenameInput] = useState("");
+  const [renameDescriptionInput, setRenameDescriptionInput] = useState("");
+
+  // New Local Schema Modal state
+  const [showCreateLocalModal, setShowCreateLocalModal] = useState(false);
+  const [newLocalName, setNewLocalName] = useState("");
+  const [newLocalDescription, setNewLocalDescription] = useState("");
+  const [newLocalTemplate, setNewLocalTemplate] = useState<"starter" | "blank" | "sample" | "upload">("starter");
+  const [uploadedDbmlContent, setUploadedDbmlContent] = useState<string>("");
+  const [uploadedFileName, setUploadedFileName] = useState<string>("");
+  const [createLocalError, setCreateLocalError] = useState<string | null>(null);
+  const [isCreatingLocal, setIsCreatingLocal] = useState(false);
+  const localFileInputRef = useRef<HTMLInputElement>(null);
 
   const [prs, setPrs] = useState<PRSummary[]>([]);
   const [loadingPrs, setLoadingPrs] = useState(false);
@@ -130,7 +145,10 @@ export function Dashboard({
   const reviewPrDialogRef = useRef<HTMLDialogElement>(null);
 
   const canonical = schemas.filter(s => s.is_source_of_truth === 1);
-  const userForks = schemas.filter(s => s.is_source_of_truth === 0);
+  const userForks = schemas.filter(s => s.is_source_of_truth === 0 && Boolean(s.forked_from_id));
+  const localSchemas = schemas.filter(s => s.is_source_of_truth === 0 && !s.forked_from_id);
+  const schemaBeingDeleted = schemaToDelete ? schemas.find(s => s.id === schemaToDelete) : null;
+  const isDeletingLocalSchema = Boolean(schemaBeingDeleted && !schemaBeingDeleted.forked_from_id);
 
   async function fetchPrs() {
     try {
@@ -247,7 +265,10 @@ export function Dashboard({
     const res = await fetch(`/api/schemas/${schemaToRename.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: renameInput.trim() })
+      body: JSON.stringify({
+        name: renameInput.trim(),
+        description: renameDescriptionInput.trim(),
+      })
     });
     const data = await res.json();
     if (data.success) {
@@ -255,6 +276,94 @@ export function Dashboard({
       if (onSchemaForked) onSchemaForked();
     } else {
       alert(data.error || "Failed to rename schema");
+    }
+  }
+
+  function openCreateLocalModal() {
+    if (!currentUser) {
+      if (onRequireAuth) {
+        onRequireAuth("Please sign in to create a private local schema.");
+      } else {
+        alert("Please sign in to create a private local schema.");
+      }
+      return;
+    }
+    setNewLocalName("");
+    setNewLocalDescription("");
+    setNewLocalTemplate("starter");
+    setUploadedDbmlContent("");
+    setUploadedFileName("");
+    setCreateLocalError(null);
+    setShowCreateLocalModal(true);
+  }
+
+  async function handleLocalFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!/\.dbml$/i.test(file.name)) {
+      setCreateLocalError("Please choose a file with the .dbml extension.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setCreateLocalError("Please choose a DBML file smaller than 2 MB.");
+      return;
+    }
+    try {
+      const text = await file.text();
+      setUploadedDbmlContent(text);
+      setUploadedFileName(file.name);
+      if (!newLocalName.trim()) {
+        setNewLocalName(file.name.replace(/\.dbml$/i, ""));
+      }
+      setCreateLocalError(null);
+    } catch {
+      setCreateLocalError("Could not read the selected file.");
+    }
+  }
+
+  async function handleCreateLocalSchema(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmedName = newLocalName.trim();
+    if (!trimmedName) {
+      setCreateLocalError("Please enter a schema name.");
+      return;
+    }
+    if (newLocalTemplate === "upload" && !uploadedDbmlContent.trim()) {
+      setCreateLocalError("Please select a valid .dbml file to import.");
+      return;
+    }
+
+    setIsCreatingLocal(true);
+    setCreateLocalError(null);
+    try {
+      const payload: Record<string, any> = {
+        name: trimmedName,
+        description: newLocalDescription.trim() || "Personal local schema (not shared)",
+        template: newLocalTemplate,
+      };
+      if (newLocalTemplate === "upload") {
+        payload.source_dbml = uploadedDbmlContent;
+      }
+
+      const res = await fetch("/api/schemas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setCreateLocalError(data.error || "Failed to create local schema.");
+        return;
+      }
+
+      setShowCreateLocalModal(false);
+      if (onSchemaForked) onSchemaForked();
+      onSelectSchema(data.id);
+    } catch {
+      setCreateLocalError("Failed to create local schema. Please try again.");
+    } finally {
+      setIsCreatingLocal(false);
     }
   }
 
@@ -267,15 +376,39 @@ export function Dashboard({
 
   return (
     <div className="dashboard-container" style={{ padding: '40px', maxWidth: '1000px', margin: '0 auto', width: '100%', position: 'relative' }}>
-      <header style={{ marginBottom: '28px' }}>
-        <h1 style={{ fontSize: '24px', fontWeight: 600, color: 'var(--text)' }}>
-          {tab === "schemas" ? "Schema Catalog" : "Pull Requests"}
-        </h1>
-        <p style={{ color: 'var(--muted)', marginTop: '8px', fontSize: '14px' }}>
-          {tab === "schemas" 
-            ? "Browse, fork, and manage your database schemas." 
-            : "Review proposed changes, inspect granular diffs, and merge into canonical schemas."}
-        </p>
+      <header style={{ marginBottom: '28px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
+        <div>
+          <h1 style={{ fontSize: '24px', fontWeight: 600, color: 'var(--text)' }}>
+            {tab === "schemas" ? "Schema Catalog" : "Pull Requests"}
+          </h1>
+          <p style={{ color: 'var(--muted)', marginTop: '8px', fontSize: '14px' }}>
+            {tab === "schemas" 
+              ? "Browse canonical schemas, manage forks, or create your own private local schemas." 
+              : "Review proposed changes, inspect granular diffs, and merge into canonical schemas."}
+          </p>
+        </div>
+        {tab === "schemas" && (
+          <button
+            type="button"
+            onClick={openCreateLocalModal}
+            style={{
+              background: 'var(--accent)',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: '8px',
+              padding: '9px 16px',
+              fontSize: '13px',
+              fontWeight: 600,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              boxShadow: '0 2px 6px rgba(20, 83, 45, 0.16)',
+            }}
+          >
+            <Plus size={15} /> New Local Schema
+          </button>
+        )}
       </header>
 
       {/* Tabs Switcher */}
@@ -371,6 +504,7 @@ export function Dashboard({
                           e.stopPropagation();
                           setSchemaToRename(schema);
                           setRenameInput(schema.name);
+                          setRenameDescriptionInput(schema.description || "");
                         }}
                         style={{ background: 'none', border: 'none', padding: '3px', color: 'var(--muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', borderRadius: '4px' }}
                         title="Rename schema"
@@ -448,6 +582,157 @@ export function Dashboard({
             </div>
           </section>
 
+          {/* My Local Schemas (Private / Not Shared) */}
+          <section style={{ marginBottom: '40px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', gap: '12px', flexWrap: 'wrap' }}>
+              <h2 style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--muted)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Lock size={14} /> My Local Schemas (Not Shared)
+                <span style={{ fontSize: '11px', background: 'var(--surface-subtle)', padding: '1px 7px', borderRadius: '10px', color: 'var(--muted)', fontWeight: 600 }}>
+                  {localSchemas.length}
+                </span>
+              </h2>
+            </div>
+
+            {localSchemas.length === 0 ? (
+              <div
+                style={{
+                  border: '1px dashed var(--border)',
+                  borderRadius: '8px',
+                  padding: '24px',
+                  background: 'var(--surface)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '16px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '8px',
+                      background: 'var(--accent-subtle)',
+                      color: 'var(--accent-strong)',
+                      display: 'grid',
+                      placeItems: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Lock size={17} />
+                  </div>
+                  <div>
+                    <h3 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)', margin: '0 0 3px 0' }}>
+                      No private local schemas yet
+                    </h3>
+                    <p style={{ fontSize: '12.5px', color: 'var(--muted)', margin: 0 }}>
+                      Create your own standalone DBML schema that stays strictly private to your account and is not shared with others.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={openCreateLocalModal}
+                  style={{
+                    background: 'var(--surface-subtle)',
+                    color: 'var(--text)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '6px',
+                    padding: '7px 13px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <Plus size={14} color="var(--accent)" /> Create Local Schema
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '16px' }}>
+                {localSchemas.map(schema => (
+                  <div
+                    key={schema.id}
+                    onClick={() => onSelectSchema(schema.id)}
+                    style={{
+                      border: '1px solid var(--border)',
+                      borderRadius: '8px',
+                      padding: '20px',
+                      background: 'var(--surface)',
+                      cursor: 'pointer',
+                      transition: 'border-color 0.2s',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '12px',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--accent)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--border)')}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                        <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '6px', margin: 0 }}>
+                          <Lock size={14} color="var(--accent)" /> {schema.name}
+                        </h3>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSchemaToRename(schema);
+                            setRenameInput(schema.name);
+                            setRenameDescriptionInput(schema.description || "");
+                          }}
+                          style={{ background: 'none', border: 'none', padding: '3px', color: 'var(--muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', borderRadius: '4px' }}
+                          title="Edit schema name & description"
+                        >
+                          <Pencil size={12} />
+                        </button>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          fontWeight: 600,
+                          color: 'var(--accent-strong)',
+                          background: 'var(--accent-subtle)',
+                          border: '1px solid var(--border)',
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        LOCAL · PRIVATE
+                      </span>
+                    </div>
+                    <p style={{ fontSize: '13px', color: 'var(--muted)', lineHeight: 1.5, flex: 1, margin: 0 }}>
+                      {schema.description || "Personal local schema (not shared)."}
+                    </p>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '8px', borderTop: '1px solid var(--border)', paddingTop: '12px' }}>
+                      <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+                        <span style={{ fontSize: '11px', color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <Lock size={12} /> Not shared
+                        </span>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSchemaToDelete(schema.id);
+                          }}
+                          style={{ background: 'none', border: 'none', padding: 0, color: 'var(--muted)', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                          title="Delete local schema"
+                        >
+                          <Trash2 size={13} style={{ opacity: 0.7 }} onMouseEnter={(e) => (e.currentTarget.style.color = '#ff4d4d')} onMouseLeave={(e) => (e.currentTarget.style.color = 'inherit')} />
+                        </button>
+                      </div>
+                      <span style={{ fontSize: '11px', color: 'var(--accent)', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        Open workspace <ArrowRight size={12} />
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
           {userForks.length > 0 && (
             <section>
               <h2 style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--muted)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -481,6 +766,7 @@ export function Dashboard({
                           e.stopPropagation();
                           setSchemaToRename(schema);
                           setRenameInput(schema.name);
+                          setRenameDescriptionInput(schema.description || "");
                         }}
                         style={{ background: 'none', border: 'none', padding: '3px', color: 'var(--muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', borderRadius: '4px' }}
                         title="Rename schema"
@@ -719,10 +1005,10 @@ export function Dashboard({
               <div style={{ background: 'var(--accent-subtle)', padding: '8px', borderRadius: '50%' }}>
                 <Pencil size={20} />
               </div>
-              <h2 style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text)', margin: 0 }}>Rename Schema</h2>
+              <h2 style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text)', margin: 0 }}>Edit Schema Details</h2>
             </div>
             <form onSubmit={confirmRename}>
-              <div style={{ marginBottom: '20px' }}>
+              <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>Schema Name</label>
                 <input
                   autoFocus
@@ -732,12 +1018,21 @@ export function Dashboard({
                   style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border)', fontSize: '14px', background: '#ffffff', color: 'var(--text)', outline: 'none' }}
                 />
               </div>
+              <div style={{ marginBottom: '20px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>Description</label>
+                <input
+                  value={renameDescriptionInput}
+                  onChange={(e) => setRenameDescriptionInput(e.target.value)}
+                  placeholder="Optional description..."
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border)', fontSize: '13px', background: '#ffffff', color: 'var(--text)', outline: 'none' }}
+                />
+              </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                 <button type="button" onClick={() => setSchemaToRename(null)} style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border)', color: 'var(--text)', padding: '8px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 500, cursor: 'pointer' }}>
                   Cancel
                 </button>
                 <button type="submit" style={{ background: 'var(--accent)', border: 'none', color: 'white', padding: '8px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 500, cursor: 'pointer' }}>
-                  Save Name
+                  Save Details
                 </button>
               </div>
             </form>
@@ -745,12 +1040,272 @@ export function Dashboard({
         </div>
       )}
 
-      {/* Delete Fork Confirmation Dialog */}
+      {/* Create New Local Schema Modal */}
+      {showCreateLocalModal && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: 'rgba(0,0,0,0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            backdropFilter: 'blur(2px)',
+            padding: '16px',
+          }}
+        >
+          <div
+            style={{
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              borderRadius: '12px',
+              padding: '24px',
+              width: '100%',
+              maxWidth: '480px',
+              boxShadow: '0 12px 36px rgba(0,0,0,0.14)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+              <div
+                style={{
+                  background: 'var(--accent-subtle)',
+                  color: 'var(--accent-strong)',
+                  padding: '9px',
+                  borderRadius: '10px',
+                  display: 'grid',
+                  placeItems: 'center',
+                }}
+              >
+                <Lock size={20} />
+              </div>
+              <div>
+                <h2 style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text)', margin: 0 }}>
+                  Create Local Schema
+                </h2>
+                <p style={{ fontSize: '12px', color: 'var(--muted)', margin: '2px 0 0 0' }}>
+                  Private personal workspace — only visible to you and never shared.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateLocalSchema}>
+              <div style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>
+                  Schema Name *
+                </label>
+                <input
+                  autoFocus
+                  required
+                  placeholder="e.g., Inventory Sandbox, My Custom ERD..."
+                  value={newLocalName}
+                  onChange={(e) => setNewLocalName(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border)',
+                    fontSize: '14px',
+                    background: '#ffffff',
+                    color: 'var(--text)',
+                    outline: 'none',
+                  }}
+                />
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>
+                  Description (optional)
+                </label>
+                <input
+                  placeholder="Personal local schema (not shared)"
+                  value={newLocalDescription}
+                  onChange={(e) => setNewLocalDescription(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border)',
+                    fontSize: '13px',
+                    background: '#ffffff',
+                    color: 'var(--text)',
+                    outline: 'none',
+                  }}
+                />
+              </div>
+
+              <div style={{ marginBottom: '18px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text)', marginBottom: '8px' }}>
+                  Starting Template
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                  {[
+                    {
+                      id: "starter" as const,
+                      title: "Starter Table",
+                      desc: "1 ready-to-edit table",
+                      icon: <FileText size={14} />,
+                    },
+                    {
+                      id: "blank" as const,
+                      title: "Blank Canvas",
+                      desc: "Start completely empty",
+                      icon: <FileCode2 size={14} />,
+                    },
+                    {
+                      id: "upload" as const,
+                      title: "Import .dbml File",
+                      desc: uploadedFileName ? uploadedFileName : "Upload from your PC",
+                      icon: <Upload size={14} />,
+                    },
+                    {
+                      id: "sample" as const,
+                      title: "Sample ERD",
+                      desc: "Commerce example schema",
+                      icon: <Sparkles size={14} />,
+                    },
+                  ].map((opt) => {
+                    const active = newLocalTemplate === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setNewLocalTemplate(opt.id);
+                          setCreateLocalError(null);
+                          if (opt.id === "upload") {
+                            localFileInputRef.current?.click();
+                          }
+                        }}
+                        style={{
+                          textAlign: 'left',
+                          padding: '10px 12px',
+                          borderRadius: '8px',
+                          border: active ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                          background: active ? 'var(--accent-subtle)' : 'var(--surface-subtle)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '3px',
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: '12.5px',
+                            fontWeight: 600,
+                            color: active ? 'var(--accent-strong)' : 'var(--text)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                          }}
+                        >
+                          {opt.icon} {opt.title}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            color: 'var(--muted)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            width: '100%',
+                          }}
+                        >
+                          {opt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  ref={localFileInputRef}
+                  type="file"
+                  accept=".dbml"
+                  hidden
+                  onChange={handleLocalFileSelect}
+                />
+              </div>
+
+              {createLocalError && (
+                <div
+                  style={{
+                    marginBottom: '14px',
+                    padding: '8px 12px',
+                    borderRadius: '6px',
+                    background: '#fee2e2',
+                    color: '#b91c1c',
+                    fontSize: '12px',
+                    fontWeight: 500,
+                  }}
+                >
+                  {createLocalError}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  disabled={isCreatingLocal}
+                  onClick={() => setShowCreateLocalModal(false)}
+                  style={{
+                    background: 'var(--surface-subtle)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--text)',
+                    padding: '8px 16px',
+                    borderRadius: '6px',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingLocal}
+                  style={{
+                    background: 'var(--accent)',
+                    border: 'none',
+                    color: 'white',
+                    padding: '8px 16px',
+                    borderRadius: '6px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  {isCreatingLocal ? (
+                    <>
+                      <LoaderCircle size={14} className="spin" /> Creating…
+                    </>
+                  ) : (
+                    <>
+                      <Plus size={14} /> Create & Open
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Schema / Fork Confirmation Dialog */}
       <ConfirmDialog
         isOpen={!!schemaToDelete}
-        title="Delete Fork"
-        message="Are you sure you want to delete this fork? This action is permanent and cannot be undone."
-        confirmLabel="Yes, delete fork"
+        title={isDeletingLocalSchema ? "Delete Local Schema" : "Delete Fork"}
+        message={
+          isDeletingLocalSchema
+            ? `Are you sure you want to delete your private local schema "${schemaBeingDeleted?.name}"? This action is permanent and cannot be undone.`
+            : "Are you sure you want to delete this fork? This action is permanent and cannot be undone."
+        }
+        confirmLabel={isDeletingLocalSchema ? "Yes, delete local schema" : "Yes, delete fork"}
         cancelLabel="Cancel"
         variant="danger"
         icon={<Trash2 size={18} />}

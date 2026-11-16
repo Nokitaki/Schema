@@ -82,6 +82,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const user = db.prepare("SELECT role FROM users WHERE id = ?").get(userId) as any;
     const isAdmin = user?.role === "admin";
 
+    if (schema.visibility === "private" && schema.owner_id !== userId) {
+      return NextResponse.json({ error: "Only the owner can update a private schema" }, { status: 403 });
+    }
+
     if (schema.owner_id !== userId && !isAdmin) {
       return NextResponse.json({ error: "Only the owner or an admin can update this schema" }, { status: 403 });
     }

@@ -12,4 +12,4 @@ It is automatically synchronized from the Schema Workspace UI and indexed by Mic
 | [Workflow State Transitions & Turnaround Durations](./workflow-state-transitions-turnaround-durations.md) | `Metrics` | metric_instance, task | Calculates time spent in each operational state using ServiceNow Metric Instances (`metric_instance`... |
 
 ---
-*Updated automatically on 2026-10-23T07:14:53.550Z*
+*Updated automatically on 2026-11-13T01:08:35.490Z*

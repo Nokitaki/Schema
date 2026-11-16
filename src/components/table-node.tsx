@@ -1,14 +1,17 @@
 "use client";
 
-import { memo, useMemo, useState, useRef, useCallback } from "react";
+import { memo, useMemo, useState, useRef, useCallback, useEffect } from "react";
 import { Handle, Position, useReactFlow, useUpdateNodeInternals, type Node, type NodeProps } from "@xyflow/react";
-import { KeyRound, Link2, MessageSquareText, Table2, Pin, PinOff, Plus, Trash2, Copy, Check } from "lucide-react";
+import { KeyRound, Link2, MessageSquareText, MessageSquarePlus, Table2, Pin, PinOff, Plus, Trash2, Copy, Check, Pencil, X } from "lucide-react";
 import {
   handleId,
   headerTextColor,
   getTableVisibleFields,
   TABLE_WIDTH,
   DEFAULT_REMARKS_COL_WIDTH,
+  MIN_AUTO_REMARKS_COL_WIDTH,
+  MIN_EDITING_REMARKS_COL_WIDTH,
+  MAX_REMARKS_COL_WIDTH,
   calculateAutoRemarksWidth,
   calculateTableBaseWidth,
   type SchemaTable,
@@ -24,6 +27,7 @@ export type TableNodeData = {
   showRemarksColumn?: boolean;
   remarksColumnWidth?: number;
   onResizeRemarksColumn?: (tableId: string, width: number, isFinal?: boolean) => void;
+  onRemarkChange?: (targetType: "table" | "field", targetName: string, text: string) => void;
   showDetails?: boolean;
   remarks?: Record<string, string>;
   onInspect: (tableId: string, fieldName?: string) => void;
@@ -46,6 +50,7 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
     showRemarksColumn = false,
     remarksColumnWidth,
     onResizeRemarksColumn,
+    onRemarkChange,
     showDetails = true,
     remarks = {},
     onInspect,
@@ -56,6 +61,46 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
     onStartAddField,
     displayMode = "all",
   } = data;
+
+  const [editingFieldNote, setEditingFieldNote] = useState<string | null>(null);
+  const [fieldNoteText, setFieldNoteText] = useState("");
+  const [isEditingTableNote, setIsEditingTableNote] = useState(false);
+  const [tableNoteText, setTableNoteText] = useState("");
+
+  const currentTableNote = (remarks[table.name] || table.note || "").trim();
+
+  const handleStartEditFieldNote = useCallback((fieldName: string, currentText: string) => {
+    setEditingFieldNote(fieldName);
+    setFieldNoteText(currentText);
+  }, []);
+
+  const handleSaveFieldNote = useCallback((fieldName: string) => {
+    const targetKey = `${table.name}.${fieldName}`;
+    onRemarkChange?.("field", targetKey, fieldNoteText.trim());
+    setEditingFieldNote(null);
+    setFieldNoteText("");
+  }, [table.name, fieldNoteText, onRemarkChange]);
+
+  const handleCancelFieldNote = useCallback(() => {
+    setEditingFieldNote(null);
+    setFieldNoteText("");
+  }, []);
+
+  const handleStartEditTableNote = useCallback(() => {
+    setTableNoteText(currentTableNote);
+    setIsEditingTableNote(true);
+  }, [currentTableNote]);
+
+  const handleSaveTableNote = useCallback(() => {
+    onRemarkChange?.("table", table.name, tableNoteText.trim());
+    setIsEditingTableNote(false);
+    setTableNoteText("");
+  }, [table.name, tableNoteText, onRemarkChange]);
+
+  const handleCancelTableNote = useCallback(() => {
+    setIsEditingTableNote(false);
+    setTableNoteText("");
+  }, []);
 
   const isHeadersOnly = displayMode === "headers";
   const isKeysOnly = displayMode === "keys";
@@ -90,8 +135,41 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
     [table, remarks, visibleFields]
   );
 
-  const activeRemarksWidth = dragWidth ?? (remarksColumnWidth ?? autoRemarksWidth);
+  const maxFieldNoteLen = useMemo(() => {
+    let maxLen = 0;
+    for (const f of visibleFields) {
+      const targetKey = `${table.name}.${f.name}`;
+      const text = (editingFieldNote === f.name ? fieldNoteText : (remarks[targetKey] || f.note || "")).trim();
+      if (!text) continue;
+      for (const line of text.split("\n")) {
+        const len = line.trim().length;
+        if (len > maxLen) maxLen = len;
+      }
+    }
+    return maxLen;
+  }, [visibleFields, table.name, editingFieldNote, fieldNoteText, remarks]);
+
+  const activeRemarksWidth = useMemo(() => {
+    if (dragWidth !== null) return dragWidth;
+
+    // While editing a field note, ensure at least 200px so input and action buttons fit cleanly without squishing
+    const minWidth = editingFieldNote !== null ? MIN_EDITING_REMARKS_COL_WIDTH : MIN_AUTO_REMARKS_COL_WIDTH;
+
+    if (maxFieldNoteLen === 0 && !editingFieldNote) {
+      return remarksColumnWidth ?? autoRemarksWidth;
+    }
+    const needed = Math.max(minWidth, Math.ceil(maxFieldNoteLen * 5.4 + 46));
+    const base = remarksColumnWidth ?? autoRemarksWidth;
+    return Math.min(MAX_REMARKS_COL_WIDTH, Math.max(base, needed));
+  }, [dragWidth, remarksColumnWidth, autoRemarksWidth, maxFieldNoteLen, editingFieldNote]);
+
   const cardWidth = showRemarksColumn ? baseTableWidth + activeRemarksWidth : TABLE_WIDTH;
+
+  useEffect(() => {
+    try {
+      updateNodeInternals(table.id);
+    } catch {}
+  }, [cardWidth, table.id, isEditingTableNote, showNotes, currentTableNote, updateNodeInternals]);
 
   const startXRef = useRef(0);
   const startWidthRef = useRef(0);
@@ -175,48 +253,12 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
     window.addEventListener("mouseup", onMouseUp);
   }, [table.id, activeRemarksWidth, onResizeRemarksColumn, getZoom, updateNodeInternals]);
 
-  const [showAddField, setShowAddField] = useState(false);
-  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const handleMouseEnterLast = useCallback(() => {
-    if (leaveTimerRef.current) {
-      clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
-    setShowAddField(true);
-  }, []);
-
-  const handleMouseEnterEarlier = useCallback(() => {
-    if (leaveTimerRef.current) {
-      clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
-    setShowAddField(false);
-  }, []);
-
-  const handleMouseLeaveCard = useCallback(() => {
-    if (leaveTimerRef.current) {
-      clearTimeout(leaveTimerRef.current);
-    }
-    leaveTimerRef.current = setTimeout(() => {
-      setShowAddField(false);
-    }, 350);
-  }, []);
-
-  const handleMouseEnterAddFieldZone = useCallback(() => {
-    if (leaveTimerRef.current) {
-      clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
-    setShowAddField(true);
-  }, []);
 
   return (
     <article
-      className={`table-card ${selected ? "is-selected" : ""} ${isPinned ? "is-pinned" : ""} ${isHeadersOnly ? "headers-only" : ""} ${showRemarksColumn ? "show-remarks" : ""}`}
+      className={`table-card ${selected ? "is-selected" : ""} ${isPinned ? "is-pinned" : ""} ${isHeadersOnly ? "headers-only" : ""} ${showRemarksColumn ? "show-remarks" : ""} ${isEditingTableNote ? "is-editing-table-note" : ""}`}
       style={{ width: cardWidth, minWidth: cardWidth }}
       aria-label={`${table.name} table`}
-      onMouseLeave={handleMouseLeaveCard}
     >
       <header className="table-card-header" style={{ background: table.color, color: headerTextColor(table.color) }}>
         <div className="table-header-row">
@@ -239,6 +281,20 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
             )}
           </div>
           <div className="table-header-actions nodrag">
+            {onRemarkChange && (
+              <button
+                type="button"
+                className={`table-note-trigger-btn nodrag ${currentTableNote ? "has-note" : ""}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleStartEditTableNote();
+                }}
+                title={currentTableNote ? `Edit table note: "${currentTableNote}"` : `Add note to ${table.name}`}
+                aria-label={currentTableNote ? `Edit table note` : `Add note to ${table.name}`}
+              >
+                {currentTableNote ? <MessageSquareText size={12} /> : <MessageSquarePlus size={12} />}
+              </button>
+            )}
             {onTogglePin && (
               <button
                 className={`table-pin-btn nodrag ${isPinned ? "is-pinned" : ""}`}
@@ -272,6 +328,100 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
           <span>{isKeysOnly ? `${visibleFields.length} keys` : `${table.fields.length} fields`}</span>
         </div>
       </header>
+
+      {/* Table-level Note / Inline Editor */}
+      {isEditingTableNote ? (
+        <div
+          className="table-inline-note-editor nodrag nopan"
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          onKeyUp={(e) => e.stopPropagation()}
+          onKeyPress={(e) => e.stopPropagation()}
+        >
+          <div className="table-inline-note-header">
+            <MessageSquareText size={12} aria-hidden="true" />
+            <span>Table Note</span>
+          </div>
+          <textarea
+            autoFocus
+            className="table-inline-note-textarea"
+            value={tableNoteText}
+            onChange={(e) => setTableNoteText(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                handleSaveTableNote();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                handleCancelTableNote();
+              }
+            }}
+            onKeyUp={(e) => e.stopPropagation()}
+            onKeyPress={(e) => e.stopPropagation()}
+            onInput={(e) => {
+              const target = e.currentTarget;
+              target.style.height = "auto";
+              target.style.height = `${Math.min(220, Math.max(42, target.scrollHeight))}px`;
+            }}
+            placeholder="Add note for this table... (Enter to save, Shift+Enter for new line)"
+            rows={2}
+          />
+          <div className="table-inline-note-actions">
+            <button
+              type="button"
+              className="table-inline-note-btn cancel"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                handleCancelTableNote();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleCancelTableNote();
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="table-inline-note-btn save"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                handleSaveTableNote();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSaveTableNote();
+              }}
+            >
+              Save Note
+            </button>
+          </div>
+        </div>
+      ) : showNotes && !isHeadersOnly && currentTableNote ? (
+        <div
+          className="table-note nodrag"
+          onClick={(event) => {
+            event.stopPropagation();
+            if (onRemarkChange) {
+              handleStartEditTableNote();
+            } else {
+              onInspect(table.id);
+            }
+          }}
+          title={onRemarkChange ? `Table note: "${currentTableNote}" (click to edit)` : `Read ${table.name} table note`}
+          aria-label={`Table note: ${currentTableNote}`}
+        >
+          <MessageSquareText size={13} aria-hidden="true" />
+          <span className="table-note-text">{currentTableNote}</span>
+          {onRemarkChange && (
+            <Pencil size={11} className="table-note-edit-icon" aria-hidden="true" />
+          )}
+        </div>
+      ) : null}
 
       {isHeadersOnly ? (
         <div
@@ -356,7 +506,6 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
               <div
                 className={`field-row ${isHighlighted ? "is-field-highlighted" : ""} ${isLinkedHighlighted ? "is-linked-row" : ""} ${isLastField ? "is-last-field" : ""}`}
                 key={field.name}
-                onMouseEnter={isLastField ? handleMouseEnterLast : handleMouseEnterEarlier}
               >
                 <Handle
                   type="source"
@@ -374,6 +523,10 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
                     onInspect(table.id, field.name);
                   }}
                   onKeyDown={(event) => {
+                    if (editingFieldNote !== null) return;
+                    const targetTag = (event.target as HTMLElement)?.tagName?.toLowerCase();
+                    if (targetTag === "input" || targetTag === "textarea") return;
+
                     if (event.key === "Enter" || event.key === " ") {
                       event.stopPropagation();
                       event.preventDefault();
@@ -413,19 +566,180 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
                   <span className="field-type">{field.type}</span>
                   {showRemarksColumn ? (
                     <span
-                      className="field-remark-col"
+                      className={`field-remark-col ${onRemarkChange ? "is-editable" : ""}`}
                       style={{ width: activeRemarksWidth, minWidth: activeRemarksWidth, maxWidth: activeRemarksWidth }}
+                      onClick={(e) => {
+                        if (onRemarkChange && editingFieldNote !== field.name) {
+                          e.stopPropagation();
+                          handleStartEditFieldNote(field.name, remarkText);
+                        }
+                      }}
+                      title={editingFieldNote === field.name ? undefined : onRemarkChange ? (remarkText ? `Note: "${remarkText}" (click to edit)` : "Click to add note") : remarkText}
                     >
-                      {remarkText ? (
-                        <span className="remark-badge" title={remarkText}>
-                          {remarkText}
+                      {editingFieldNote === field.name ? (
+                        <span
+                          className="inline-note-editor nodrag nopan"
+                          onClick={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          onKeyUp={(e) => e.stopPropagation()}
+                          onKeyPress={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            autoFocus
+                            type="text"
+                            className="inline-note-input"
+                            value={fieldNoteText}
+                            onChange={(e) => setFieldNoteText(e.target.value)}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleSaveFieldNote(field.name);
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                handleCancelFieldNote();
+                              }
+                            }}
+                            onKeyUp={(e) => e.stopPropagation()}
+                            onKeyPress={(e) => e.stopPropagation()}
+                            onBlur={() => handleSaveFieldNote(field.name)}
+                            placeholder="Add note..."
+                          />
+                          <button
+                            type="button"
+                            className="inline-note-btn save"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleSaveFieldNote(field.name);
+                            }}
+                            title="Save note (Enter)"
+                            aria-label="Save note"
+                          >
+                            <Check size={10} />
+                          </button>
+                          <button
+                            type="button"
+                            className="inline-note-btn cancel"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleCancelFieldNote();
+                            }}
+                            title="Cancel (Esc)"
+                            aria-label="Cancel note"
+                          >
+                            <X size={10} />
+                          </button>
+                        </span>
+                      ) : remarkText ? (
+                        <span className={`remark-badge ${onRemarkChange ? "has-inline-edit" : ""}`} title={remarkText}>
+                          <span className="remark-badge-text">{remarkText}</span>
+                          {onRemarkChange && <Pencil size={9} className="remark-edit-icon" aria-hidden="true" />}
                         </span>
                       ) : (
-                        <span className="empty-remark">—</span>
+                        <span className={`empty-remark ${onRemarkChange ? "has-inline-edit" : ""}`}>
+                          <span className="empty-dash">—</span>
+                          {onRemarkChange && (
+                            <span className="add-note-hint">
+                              <Plus size={8} /> Note
+                            </span>
+                          )}
+                        </span>
                       )}
                     </span>
                   ) : (
-                    remarkText ? <MessageSquareText className="field-note-icon" size={12} aria-label="Has note" /> : null
+                    editingFieldNote === field.name ? (
+                      <span
+                        className="inline-note-popover nodrag nopan"
+                        onClick={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        onKeyUp={(e) => e.stopPropagation()}
+                        onKeyPress={(e) => e.stopPropagation()}
+                        style={{
+                          width: `${Math.min(520, Math.max(160, Math.ceil(fieldNoteText.length * 6.8 + 60)))}px`,
+                          maxWidth: "520px",
+                        }}
+                      >
+                        <input
+                          autoFocus
+                          type="text"
+                          className="inline-note-popover-input"
+                          value={fieldNoteText}
+                          onChange={(e) => setFieldNoteText(e.target.value)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleSaveFieldNote(field.name);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              handleCancelFieldNote();
+                            }
+                          }}
+                          onKeyUp={(e) => e.stopPropagation()}
+                          onKeyPress={(e) => e.stopPropagation()}
+                          onBlur={() => handleSaveFieldNote(field.name)}
+                          placeholder="Add field note..."
+                        />
+                        <button
+                          type="button"
+                          className="inline-note-btn save"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleSaveFieldNote(field.name);
+                          }}
+                          title="Save note"
+                          aria-label="Save note"
+                        >
+                          <Check size={10} />
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-note-btn cancel"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleCancelFieldNote();
+                          }}
+                          title="Cancel"
+                          aria-label="Cancel note"
+                        >
+                          <X size={10} />
+                        </button>
+                      </span>
+                    ) : remarkText ? (
+                      <button
+                        type="button"
+                        className="field-note-icon-btn nodrag"
+                        onClick={(e) => {
+                          if (onRemarkChange) {
+                            e.stopPropagation();
+                            handleStartEditFieldNote(field.name, remarkText);
+                          }
+                        }}
+                        title={onRemarkChange ? `Note: "${remarkText}" (click to edit)` : `Note: ${remarkText}`}
+                        aria-label={`Note: ${remarkText}`}
+                      >
+                        <MessageSquareText className="field-note-icon" size={12} />
+                      </button>
+                    ) : onRemarkChange ? (
+                      <button
+                        type="button"
+                        className="field-add-note-hover-btn nodrag"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartEditFieldNote(field.name, "");
+                        }}
+                        title={`Add note to ${field.name}`}
+                        aria-label={`Add note to ${field.name}`}
+                      >
+                        <Plus size={10} />
+                      </button>
+                    ) : null
                   )}
                 </div>
                 <Handle
@@ -438,18 +752,20 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
               </div>
             );
           })}
-          {onStartAddField && !isKeysOnly && (
+          {onStartAddField && !isKeysOnly && !isEditingTableNote && (
             <div
-              className={`table-add-field-zone nodrag ${showAddField || visibleFields.length === 0 ? "is-expanded" : ""} ${visibleFields.length === 0 ? "is-empty-table" : ""}`}
-              onMouseEnter={handleMouseEnterAddFieldZone}
+              className={`table-add-field-zone nodrag ${visibleFields.length === 0 ? "is-empty-table" : ""}`}
             >
               <div className="table-add-field-zone-inner">
                 <button
                   type="button"
                   className="table-add-field-action"
+                  onMouseDown={(event) => {
+                    event.stopPropagation();
+                    onStartAddField(table.id);
+                  }}
                   onClick={(event) => {
                     event.stopPropagation();
-                    setShowAddField(false);
                     onStartAddField(table.id);
                   }}
                   title={`Add new field to ${table.name}`}
@@ -462,21 +778,6 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps<T
             </div>
           )}
         </div>
-      )}
-
-      {showNotes && !isHeadersOnly && table.note && (
-        <button
-          className="table-note nodrag"
-          onMouseEnter={handleMouseEnterEarlier}
-          onClick={(event) => {
-            event.stopPropagation();
-            onInspect(table.id);
-          }}
-          aria-label={`Read ${table.name} table note`}
-        >
-          <MessageSquareText size={13} aria-hidden="true" />
-          <span>{table.note}</span>
-        </button>
       )}
     </article>
   );

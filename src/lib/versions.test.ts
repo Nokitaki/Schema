@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import db, { initDb } from "./db";
+import { STARTER_SOURCE, BLANK_SOURCE } from "./sample";
+import { parseDbml } from "./parse-dbml";
 
 test("schema_versions table supports creating, querying, and ordering versions", () => {
   initDb();
@@ -115,4 +117,42 @@ test("pull_requests table allows null approver_id and supports proposal and sync
   db.prepare("DELETE FROM pull_requests WHERE id IN (?, ?)").run(prWithApproverId, prWithNullApproverId);
   db.prepare("DELETE FROM schemas WHERE id IN (?, ?)").run(testSchemaA, testSchemaB);
 });
+
+test("private local schemas are isolated to their owner and distinct from forks", () => {
+  initDb();
+
+  // Verify STARTER_SOURCE and BLANK_SOURCE parse cleanly
+  const starterParsed = parseDbml(STARTER_SOURCE);
+  assert.equal(starterParsed.tables.length, 1);
+  assert.equal(starterParsed.tables[0].name, "items");
+
+  const blankParsed = parseDbml(BLANK_SOURCE);
+  assert.equal(blankParsed.tables.length, 0);
+
+  const localSchemaId = `schema-local-test-${Date.now()}`;
+  db.prepare(`
+    INSERT INTO schemas (
+      id, name, description, source_dbml, visibility, is_source_of_truth, forked_from_id, owner_id
+    ) VALUES (?, ?, ?, ?, 'private', 0, NULL, ?)
+  `).run(localSchemaId, "My Secret Local Schema", "Private schema", STARTER_SOURCE, "user-2");
+
+  const query = "SELECT id, name, visibility, is_source_of_truth, forked_from_id, owner_id FROM schemas WHERE visibility = 'public' OR owner_id = ?";
+
+  // Owner (user-2) can see their private local schema
+  const user2Schemas = db.prepare(query).all("user-2") as any[];
+  const foundForOwner = user2Schemas.find((s) => s.id === localSchemaId);
+  assert.ok(foundForOwner, "Owner should see their private local schema");
+  assert.equal(foundForOwner.visibility, "private");
+  assert.equal(foundForOwner.is_source_of_truth, 0);
+  assert.equal(foundForOwner.forked_from_id, null);
+
+  // Other user (user-1, even admin) does not receive user-2's private local schema in list query
+  const user1Schemas = db.prepare(query).all("user-1") as any[];
+  const foundForOther = user1Schemas.find((s) => s.id === localSchemaId);
+  assert.equal(foundForOther, undefined, "Non-owner should not see another user's private local schema");
+
+  // Cleanup
+  db.prepare("DELETE FROM schemas WHERE id = ?").run(localSchemaId);
+});
+
 

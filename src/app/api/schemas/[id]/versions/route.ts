@@ -82,6 +82,10 @@ export async function POST(
       return NextResponse.json({ error: "Schema not found" }, { status: 404 });
     }
 
+    if (schema.visibility === "private" && schema.owner_id !== userId) {
+      return NextResponse.json({ error: "Unauthorized access" }, { status: 403 });
+    }
+
     const body = await request.json();
     const {
       name = null,
@@ -200,6 +204,10 @@ export async function DELETE(
     const schema = db.prepare("SELECT * FROM schemas WHERE id = ?").get(schemaId) as any;
     if (!schema) {
       return NextResponse.json({ error: "Schema not found" }, { status: 404 });
+    }
+
+    if (schema.visibility === "private" && schema.owner_id !== userId) {
+      return NextResponse.json({ error: "Unauthorized access" }, { status: 403 });
     }
 
     // Delete all existing backup versions for this schema

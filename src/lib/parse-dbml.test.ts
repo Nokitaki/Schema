@@ -324,8 +324,10 @@ test("calculateAutoRemarksWidth and calculateTableBaseWidth dynamically size col
     calculateTableBaseWidth,
     resolveRemarksColumnWidth,
     EMPTY_REMARKS_COL_WIDTH,
+    MIN_EDITING_REMARKS_COL_WIDTH,
     TABLE_WIDTH,
   } = require("./schema");
+  assert.equal(MIN_EDITING_REMARKS_COL_WIDTH, 200);
 
   const schema = parseDbml(`
 Table no_notes_table {
@@ -358,9 +360,10 @@ Table long_notes_table {
   const managerNotesWidth = calculateAutoRemarksWidth(managerTable);
   assert.ok(managerNotesWidth >= 110 && managerNotesWidth <= 125);
 
-  // 3. Very long notes clamp to 340px
+  // 3. Very long notes dynamically stretch up to MAX_REMARKS_COL_WIDTH (800px)
   const longNotesWidth = calculateAutoRemarksWidth(longNotesTable);
-  assert.equal(longNotesWidth, 340);
+  assert.ok(longNotesWidth > 340 && longNotesWidth <= 800);
+  assert.equal(longNotesWidth, 776);
 
   // 4. Injected custom remarks from catalog override field.note and size accordingly
   const injectedWidth = calculateAutoRemarksWidth(noNotesTable, {

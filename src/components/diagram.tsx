@@ -48,6 +48,7 @@ export interface DiagramProps {
   onNodeDragStop?: (positions?: Positions) => void;
   remarks?: Record<string, string>;
   onResizeRemarksColumn?: (tableId: string, width: number, isFinal?: boolean) => void;
+  onRemarkChange?: (targetType: "table" | "field", targetName: string, text: string) => void;
   showDetails?: boolean;
 }
 
@@ -62,8 +63,32 @@ function areStringArraysEqual(a: string[], b: string[]): boolean {
   return true;
 }
 
+function areTableRemarksEqual(
+  tableName: string,
+  fields: SchemaTable["fields"],
+  prevRemarks?: Record<string, string>,
+  nextRemarks?: Record<string, string>
+): boolean {
+  if (prevRemarks === nextRemarks) return true;
+  if (!prevRemarks && !nextRemarks) return true;
+  if (!prevRemarks || !nextRemarks) return false;
+
+  if ((prevRemarks[tableName] || "") !== (nextRemarks[tableName] || "")) {
+    return false;
+  }
+
+  for (let i = 0; i < fields.length; i++) {
+    const key = `${tableName}.${fields[i].name}`;
+    if ((prevRemarks[key] || "") !== (nextRemarks[key] || "")) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export function Diagram(props: DiagramProps) {
-  const { schema, positions, settings, onInspect, onNavigate, onSettingsChange, onTogglePin, onDeleteTable, onStartAddField, onResizeRemarksColumn, showDetails = true, remarks = {} } = props;
+  const { schema, positions, settings, onInspect, onNavigate, onSettingsChange, onTogglePin, onDeleteTable, onStartAddField, onResizeRemarksColumn, onRemarkChange, showDetails = true, remarks = {} } = props;
 
   const connectedFieldsMap = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -167,6 +192,13 @@ export function Diagram(props: DiagramProps) {
       const tableHighlighted = highlightedFieldsByTable.get(table.id) ?? EMPTY_STRING_ARRAY;
       const targetPos = positions[table.id] ?? existing?.position ?? { x: 0, y: 0 };
 
+      const tableVisibleFields = getTableVisibleFields(
+        table,
+        settings.tableDisplayMode ?? "all",
+        tableFks,
+        tableConnected
+      );
+
       if (existing) {
         const prevData = existing.data;
         const posSame = existing.position.x === targetPos.x && existing.position.y === targetPos.y;
@@ -177,13 +209,14 @@ export function Diagram(props: DiagramProps) {
         const notesSame = prevData.showNotes === settings.showNotes;
         const displayModeSame = prevData.displayMode === (settings.tableDisplayMode ?? "all");
         const detailsSame = prevData.showDetails === showDetails;
-        const remarksSame = prevData.remarks === props.remarks;
+        const remarksSame = areTableRemarksEqual(table.name, table.fields, prevData.remarks, props.remarks);
         const remarksColSame = prevData.showRemarksColumn === Boolean(settings.showRemarksColumn);
         const connectedSame = prevData.connectedFields === tableConnected;
         const fksSame = prevData.foreignKeyFieldNames === tableFks;
         const callbacksSame =
           prevData.onInspect === onInspect &&
           prevData.onResizeRemarksColumn === onResizeRemarksColumn &&
+          prevData.onRemarkChange === onRemarkChange &&
           prevData.onTogglePin === onTogglePin &&
           prevData.onDeleteTable === onDeleteTable &&
           prevData.onStartAddField === onStartAddField;
@@ -211,7 +244,8 @@ export function Diagram(props: DiagramProps) {
             table.id,
             settings,
             table,
-            props.remarks
+            props.remarks,
+            tableVisibleFields
           );
           if (prevData.remarksColumnWidth === tableColWidth) {
             return existing;
@@ -219,12 +253,6 @@ export function Diagram(props: DiagramProps) {
         }
       }
 
-      const tableVisibleFields = getTableVisibleFields(
-        table,
-        settings.tableDisplayMode ?? "all",
-        tableFks,
-        tableConnected
-      );
       const tableColWidth = resolveRemarksColumnWidth(
         table.id,
         settings,
@@ -252,6 +280,7 @@ export function Diagram(props: DiagramProps) {
           showRemarksColumn: Boolean(settings.showRemarksColumn),
           remarksColumnWidth: tableColWidth,
           onResizeRemarksColumn,
+          onRemarkChange,
           showDetails,
           remarks: props.remarks,
           displayMode: settings.tableDisplayMode ?? "all",
@@ -267,6 +296,7 @@ export function Diagram(props: DiagramProps) {
     [
       settings,
       onResizeRemarksColumn,
+      onRemarkChange,
       showDetails,
       props.remarks,
       positions,

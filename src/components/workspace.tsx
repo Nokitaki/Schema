@@ -323,9 +323,17 @@ export function Workspace() {
         const remarksMap: Record<string, string> = {};
         if (Array.isArray(remarksData)) {
           remarksData.forEach((r: any) => {
-            remarksMap[r.target_name] = r.remark_text;
+            const key = r.target_name || (r.target_type === "field" && r.field_name ? `${r.table_name}.${r.field_name}` : r.table_name);
+            const text = r.remark_text || r.remark || "";
+            if (key && text) {
+              remarksMap[key] = text;
+            }
           });
         }
+        try {
+          const localRemarks = JSON.parse(localStorage.getItem(`schema:remarks:${id}`) || localStorage.getItem(`schema:remarks:${schemaData.name}`) || "{}");
+          Object.assign(remarksMap, localRemarks);
+        } catch {}
 
         let schemaPinned: Record<string, boolean> = {};
         try {
@@ -1790,8 +1798,18 @@ export function Workspace() {
     const executeImport = async () => {
       try {
         const source = await file.text();
-        setDocument((current) => ({ ...current, source, name: file.name }));
-        await applySource(source, { name: file.name, positions: {}, fit: true });
+        const effectiveName = currentSchema?.name || file.name;
+        setDocument((current) => ({ ...current, source, name: effectiveName }));
+        await applySource(source, { name: effectiveName, positions: {}, fit: true });
+        if (currentSchema?.id) {
+          setCurrentSchema((prev: any) => (prev ? { ...prev, source_dbml: source } : null));
+          await fetch(`/api/schemas/${currentSchema.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source_dbml: source }),
+          });
+          void recordVersionSnapshot(`Imported ${file.name}`, source, false);
+        }
       } catch {
         setStatus("Couldn’t open that file. Please try again.");
       }
@@ -1983,15 +2001,44 @@ export function Workspace() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [viewMode]);
 
-  async function handleRemarkChange(targetType: "table" | "field", targetName: string, text: string) {
-    if (!currentSchema) return;
-    setRemarks(prev => ({ ...prev, [targetName]: text }));
-    await fetch(`/api/schemas/${currentSchema.id}/remarks`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetType, targetName, remarkText: text })
-    });
-  }
+  const handleRemarkChange = useCallback(
+    async (targetType: "table" | "field", targetName: string, text: string) => {
+      const cleanText = text.trim();
+      setRemarks((prev) => {
+        const next = { ...prev };
+        if (cleanText) {
+          next[targetName] = cleanText;
+        } else {
+          delete next[targetName];
+        }
+        return next;
+      });
+
+      const schemaKey = currentSchema?.id || document.name;
+      try {
+        const stored = JSON.parse(localStorage.getItem(`schema:remarks:${schemaKey}`) || "{}");
+        if (cleanText) {
+          stored[targetName] = cleanText;
+        } else {
+          delete stored[targetName];
+        }
+        localStorage.setItem(`schema:remarks:${schemaKey}`, JSON.stringify(stored));
+      } catch {}
+
+      if (currentSchema?.id) {
+        try {
+          await fetch(`/api/schemas/${currentSchema.id}/remarks`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ targetType, targetName, remarkText: cleanText }),
+          });
+        } catch (err) {
+          console.error("Failed to persist remark to server:", err);
+        }
+      }
+    },
+    [currentSchema?.id, document.name]
+  );
 
   async function handleRenameSchema() {
     if (!editedName.trim() || !currentSchema) {
@@ -2453,7 +2500,7 @@ export function Workspace() {
                 <p>Every table has a place. Every connection tells a story.</p>
               </div>
               <div className="document-actions">
-                {currentSchema?.is_source_of_truth === 0 && (
+                {currentSchema?.is_source_of_truth === 0 && Boolean(currentSchema?.forked_from_id) && (
                   <button
                     className="button button-pr"
                     onClick={() => {
@@ -2467,6 +2514,26 @@ export function Workspace() {
                     <span className="button-label">Submit PR</span>
                     <span className="pr-badge">Fork</span>
                   </button>
+                )}
+                {currentSchema?.is_source_of_truth === 0 && !currentSchema?.forked_from_id && (
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "6px 11px",
+                      borderRadius: "7px",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      background: "var(--accent-subtle)",
+                      color: "var(--accent-strong)",
+                      border: "1px solid var(--border)",
+                    }}
+                    title="This is your private local schema and is not shared with other users."
+                  >
+                    <Lock size={13} />
+                    <span>Private · Not Shared</span>
+                  </span>
                 )}
                 <button className="button secondary" onClick={downloadSource}><ArrowDownToLine size={15} /><span className="button-label">Export</span></button>
                 <button className="button primary" onClick={() => fileInput.current?.click()} disabled={busy}><Upload size={15} /><span className="button-label">Import DBML</span></button>
@@ -2607,7 +2674,7 @@ export function Workspace() {
                 }
               }} onClose={() => setShowEditor(false)} />}
               <div className="diagram-canvas">
-                <ReactFlowProvider><Diagram schema={schema} positions={document.positions} settings={document.settings} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onPositionsChange={changePositions} onNodeDragStart={handleNodeDragStart} onNodeDragStop={handleNodeDragStop} onInspect={inspect} onRelationSelect={selectRelation} onNavigate={navigate} onInit={initializeDiagram} onClearSelection={clearSelection} onSettingsChange={changeSettings} onTogglePin={togglePinTable} onStartAddField={handleStartAddField} onDeleteTable={handleDeleteTable} onResizeRemarksColumn={handleResizeRemarksColumn} showDetails={showDetails} remarks={remarks} /></ReactFlowProvider>
+                <ReactFlowProvider><Diagram schema={schema} positions={document.positions} settings={document.settings} selectedTable={selectedTable} selectedField={selectedField} selectedRelation={selectedRelation} onPositionsChange={changePositions} onNodeDragStart={handleNodeDragStart} onNodeDragStop={handleNodeDragStop} onInspect={inspect} onRelationSelect={selectRelation} onNavigate={navigate} onInit={initializeDiagram} onClearSelection={clearSelection} onSettingsChange={changeSettings} onTogglePin={togglePinTable} onStartAddField={handleStartAddField} onDeleteTable={handleDeleteTable} onResizeRemarksColumn={handleResizeRemarksColumn} onRemarkChange={handleRemarkChange} showDetails={showDetails} remarks={remarks} /></ReactFlowProvider>
                 {busy && <div className="canvas-loading"><LoaderCircle size={19} className="spin" />{ready ? "Reading your DBML…" : "Opening your workspace…"}</div>}
                 {!selectedTable && !selectedRelation && (
                   <div className="canvas-legend">

@@ -118,7 +118,8 @@ export const TABLE_WIDTH = 284;
 export const DEFAULT_REMARKS_COL_WIDTH = 200;
 export const EMPTY_REMARKS_COL_WIDTH = 75;
 export const MIN_AUTO_REMARKS_COL_WIDTH = 75;
-export const MAX_AUTO_REMARKS_COL_WIDTH = 340;
+export const MIN_EDITING_REMARKS_COL_WIDTH = 200;
+export const MAX_AUTO_REMARKS_COL_WIDTH = 800;
 export const MIN_REMARKS_COL_WIDTH = 75;
 export const MAX_REMARKS_COL_WIDTH = 800;
 export const TABLE_WIDTH_WITH_REMARKS = 484;
@@ -152,9 +153,9 @@ export function calculateAutoRemarksWidth(
     return EMPTY_REMARKS_COL_WIDTH;
   }
 
-  // 10px sans font (~5.3px per character for uppercase & lowercase mix)
-  // Badge horizontal padding (16px) + border (2px) + column cell margin & resizer room (16px) = 34px
-  const neededWidth = Math.ceil(maxLen * 5.3 + 34);
+  // 10px sans font (~5.4px per character for uppercase & lowercase mix + spaces)
+  // Badge horizontal padding (16px) + border (2px) + column cell margin & resizer room (18px) = 36px
+  const neededWidth = Math.ceil(maxLen * 5.4 + 36);
   return Math.max(MIN_AUTO_REMARKS_COL_WIDTH, Math.min(MAX_AUTO_REMARKS_COL_WIDTH, neededWidth));
 }
 
@@ -303,7 +304,7 @@ export function tableHeight(
     fieldsHeight = fieldCount * FIELD_HEIGHT;
   }
 
-  return 62 + headerRowHeight + fieldsHeight + (showNotes && table.note && displayMode === "all" ? 48 : 0) + 10;
+  return 62 + headerRowHeight + fieldsHeight + (showNotes && (table.note || remarks[table.name]) && displayMode === "all" ? 48 : 0) + 10;
 }
 
 export function getLinkedTableIds(relations: SchemaRelation[]): Set<string> {

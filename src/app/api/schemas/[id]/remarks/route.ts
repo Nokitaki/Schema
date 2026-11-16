@@ -14,6 +14,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
+    const schema = db.prepare("SELECT visibility, owner_id FROM schemas WHERE id = ?").get(schemaId) as any;
+    if (!schema) {
+      return NextResponse.json({ error: "Schema not found" }, { status: 404 });
+    }
+    if (schema.visibility === "private" && schema.owner_id !== userId) {
+      return NextResponse.json({ error: "Unauthorized access to private schema remarks" }, { status: 403 });
+    }
+
     const remarks = db.prepare("SELECT * FROM schema_remarks WHERE schema_id = ?").all(schemaId);
     return NextResponse.json(remarks);
   } catch (error) {
